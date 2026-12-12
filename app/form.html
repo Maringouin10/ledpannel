@@ -30,7 +30,7 @@
 <body>
 <main>
   <h1>Personnalisation du panneau LED</h1>
-  <p class="dim small">Les changements arrivent sur le panneau d'ici 5 minutes.</p>
+  <p class="dim small">Les changements arrivent sur le panneau en quelques secondes.</p>
 
   <div class="card" id="choixId">
     <label for="pid">ID du panneau (écrit à l'arrière)</label>
@@ -180,7 +180,7 @@ $('#f').onsubmit = async e => {
   const body = Object.fromEntries(new FormData($('#f')));
   $('#etat').textContent = 'Enregistrement...'; $('#etat').className = '';
   const r = await fetch('/api/form/' + encodeURIComponent(pid), { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body) });
-  if (r.ok) { $('#etat').textContent = 'Enregistré ✓ Votre panneau se mettra à jour d\'ici 5 minutes.'; $('#etat').className = 'ok'; meta.known = true; $('#titreId').textContent = pid; }
+  if (r.ok) { $('#etat').textContent = 'Enregistré ✓ Le panneau se met à jour en quelques secondes.'; $('#etat').className = 'ok'; meta.known = true; $('#titreId').textContent = pid; }
   else { $('#etat').textContent = 'Erreur : ' + ((await r.json()).detail || r.status); $('#etat').className = 'bad'; }
 };
 if (pid) ouvrir(pid);

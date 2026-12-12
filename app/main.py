@@ -72,6 +72,24 @@ app = FastAPI(title="LedPanel", docs_url=None, redoc_url=None)
 security = HTTPBasic()
 lock = asyncio.Lock()
 
+# Mise à jour instantanée : chaque panneau a un numéro de révision. Un panneau 2.x garde une requête
+# /attente ouverte ; elle se termine dès que ce numéro change (formulaire enregistré, firmware publié...).
+_DEBUT = int(time.time())
+revisions: dict[str, int] = {}
+changement = asyncio.Condition()
+
+
+def revision(pid: str) -> int:
+    return revisions.setdefault(pid, _DEBUT)
+
+
+async def signaler(pid: str | None = None) -> None:
+    """Prévient le panneau pid (tous si None) que ses réglages ont changé."""
+    async with changement:
+        for k in ([pid] if pid else list(set(store["panels"]) | set(revisions))):
+            revisions[k] = revision(k) + 1
+        changement.notify_all()
+
 # ------------------------------------------------------------------ stockage
 # Un panneau garde les colonnes de la table n8n « ledpannel », plus quelques champs du firmware 2.x.
 
@@ -260,7 +278,7 @@ async def legacy_json(p: dict, ascii_only: bool) -> dict:
     fr = rgb(p["rgbframe"])
     return {
         "power": allume_maintenant(p["onhour"], p["offhour"]),
-        "interval": 300,
+        "interval": 10,   # les panneaux d'origine relisent toutes les 10 s (leur minimum)
         "opening_time": p["onhour"], "closing_time": p["offhour"],
         "scroll_speed": entier(p["vitesse"], 35, 0, 1000),
         "notif": p["notif"],
@@ -303,12 +321,23 @@ async def panel_v2(pid: str, request: Request):
     if p["ota"] and f and version_tuple(f["version"]) > version_tuple(fw or "0"):
         ota = {"version": f["version"], "url": f"{PUBLIC_URL}/firmware/{f['file']}", "md5": f["md5"]}
     return {
-        "id": pid, "name": p["name"], "mode": p["mode"], "brightness": p["brightness"],
+        "id": pid, "rev": revision(pid), "name": p["name"], "mode": p["mode"], "brightness": p["brightness"],
         "power": legacy["power"], "interval": 60,
         "message": p["message"] or p["txt1"], "message_color": list(rgb(p["rgbmsg"]).values()),
         "weather": {k: await weather(v) for k, v in DASHBOARD.items()},
         "news": await news(), "legacy": legacy, "ota": ota, "time": int(time.time()),
     }
+
+
+@app.get("/api/v2/panel/{pid}/attente")
+async def panel_attente(pid: str, rev: int = -1):
+    """Répond dès que la révision du panneau n'est plus « rev », ou au bout de 25 s."""
+    async with changement:
+        try:
+            await asyncio.wait_for(changement.wait_for(lambda: revision(pid) != rev), 25)
+        except asyncio.TimeoutError:
+            pass
+    return {"rev": revision(pid)}
 
 
 @app.get("/firmware/{name}")
@@ -378,6 +407,7 @@ async def form_post(pid: str, request: Request):
     async with lock:
         store["panels"].setdefault(pid, {}).update(out)
         save_store()
+    await signaler(pid)
     return {"ok": True, "preview": await legacy_json(panel_conf(pid), ascii_only=False)}
 
 
@@ -409,6 +439,7 @@ async def admin_patch_panel(pid: str, request: Request, _=Depends(admin)):
     async with lock:
         store["panels"].setdefault(pid, {}).update(body)
         save_store()
+    await signaler(pid)
     return {"ok": True}
 
 
@@ -452,6 +483,7 @@ async def admin_import(file: UploadFile = File(...), _=Depends(admin)):
     async with lock:
         lus = importer_csv(text)
         save_store()
+    await signaler()
     return {"importes": lus}
 
 
@@ -472,6 +504,7 @@ async def admin_firmware(file: UploadFile = File(...), _=Depends(admin)):
         store["firmware"] = {"version": version, "file": name, "md5": hashlib.md5(data).hexdigest(),
                              "size": len(data), "at": int(time.time())}
         save_store()
+    await signaler()   # les panneaux 2.x voient la mise à jour tout de suite
     return store["firmware"]
 
 
@@ -480,6 +513,7 @@ async def admin_firmware_off(_=Depends(admin)):
     async with lock:
         store["firmware"] = None
         save_store()
+    await signaler()
     return {"ok": True}
 
 

@@ -5,7 +5,7 @@
 // - mise à jour OTA tirée du serveur, avec retour automatique à l'ancien firmware s'il ne démarre pas bien
 // - l'ID du panneau et l'adresse du serveur sont dans la NVS (réglables dans le portail Wi-Fi « LedPanel »),
 //   donc le même binaire sert à tous les panneaux
-#define FW_VERSION "2.0.2"
+#define FW_VERSION "2.0.3"
 
 #include <ESP32-HUB75-MatrixPanel-I2S-DMA.h>
 #include <WiFi.h>
@@ -59,6 +59,7 @@ String message = "";
 uint16_t couleurMessage = 0;
 uint8_t msgR = 255, msgG = 200, msgB = 0;
 String mode = "dashboard";
+long revision = -1;   // révision des réglages côté serveur (mise à jour instantanée)
 String heureOn = "", heureOff = "";   // heures d'ouverture et de fermeture ("08:15"), vides : toujours allumé
 bool serveurOk = false;
 bool premierContact = false;
@@ -142,19 +143,42 @@ struct Requete {
   HTTPClient http;
   WiFiClient client;
   WiFiClientSecure secure;
-  int get(const String &url, int timeoutMs) {
-    http.setTimeout(timeoutMs);
-    http.setConnectTimeout(timeoutMs);
-    http.useHTTP10(true);   // pas de « chunked » : le flux se lit tel quel
-    http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-    http.setUserAgent("LedPanel/" FW_VERSION);
-    bool ok;
-    if (url.startsWith("https")) { secure.setInsecure(); ok = http.begin(secure, url); }
-    else ok = http.begin(client, url);
-    if (!ok) return -1;
-    http.addHeader("X-FW-Version", FW_VERSION);
-    http.addHeader("X-MAC", WiFi.macAddress());
-    return http.GET();
+  String urlFinale;   // l'adresse qui a répondu, après les redirections
+  int get(String url, int timeoutMs) {
+    for (int saut = 0; saut < 3; saut++) {
+      http.setTimeout(timeoutMs);
+      http.setConnectTimeout(min(timeoutMs, 8000));
+      http.useHTTP10(true);   // pas de « chunked » : le flux se lit tel quel
+      http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
+      http.setUserAgent("LedPanel/" FW_VERSION);
+      const char *entetes[] = {"Location"};
+      bool ok;
+      if (url.startsWith("https")) { secure.setInsecure(); ok = http.begin(secure, url); }
+      else ok = http.begin(client, url);
+      if (!ok) return -1;
+      http.collectHeaders(entetes, 1);
+      http.addHeader("X-FW-Version", FW_VERSION);
+      http.addHeader("X-MAC", WiFi.macAddress());
+      int code = http.GET();
+      urlFinale = url;
+      if (code != 301 && code != 302 && code != 307 && code != 308) return code;
+      String loc = http.header("Location");
+      http.end();
+      if (loc.startsWith("/")) {   // adresse relative : même serveur
+        int p = url.indexOf('/', url.indexOf("//") + 2);
+        loc = (p > 0 ? url.substring(0, p) : url) + loc;
+      }
+      if (!loc.startsWith("http")) return code;
+      url = loc;   // ex. le proxy qui force le HTTPS : on refait la demande en HTTPS
+    }
+    return -1;
+  }
+  // Si le serveur a redirigé vers HTTPS, on y passe directement pour les demandes suivantes
+  void retenirHttps() {
+    if (serverUrl.startsWith("http://") && urlFinale.startsWith("https://")) {
+      serverUrl.replace("http://", "https://");
+      Serial.println("Serveur en HTTPS : " + serverUrl);
+    }
   }
   ~Requete() { http.end(); }
 };
@@ -478,14 +502,16 @@ void dessinerDashboard(unsigned long ms) {
 
 bool chargerServeur() {
   Requete r;
-  int code = r.get(serverUrl + "/api/v2/panel/" + panelId, 5000);
+  int code = r.get(serverUrl + "/api/v2/panel/" + panelId, 8000);
   if (code != HTTP_CODE_OK) { Serial.printf("Serveur : %d\n", code); return false; }
+  r.retenirHttps();
   JsonDocument doc;
   if (deserializeJson(doc, r.http.getStream())) { Serial.println("Serveur : JSON invalide"); return false; }
 
   String notif = doc["legacy"]["notif"] | "";
   {
     Verrou v;
+    revision = doc["rev"] | -1L;
     mode = doc["mode"] | "dashboard";
     luminosite = doc["brightness"] | 150;
     allume = doc["power"] | true;
@@ -630,7 +656,9 @@ void validerFirmware(bool reseauOk) {
   }
 }
 
-void miseAJour(const String &url, const String &ver) {
+void miseAJour(const String &urlBin, const String &ver) {
+  String url = urlBin;
+  if (serverUrl.startsWith("https://") && url.startsWith("http://")) url.replace("http://", "https://");
   Serial.printf("Mise à jour %s -> %s : %s\n", FW_VERSION, ver.c_str(), url.c_str());
   if (firmwareAVerifier()) esp_ota_mark_app_valid_cancel_rollback();   // celui-ci marche, puisqu'il télécharge
   otaPourcent = 0;
@@ -653,15 +681,31 @@ void miseAJour(const String &url, const String &ver) {
 
 // ------------------------------------------------------------------ tâche réseau (cœur 0)
 
+// Attend un changement de réglages : le serveur répond dès qu'on enregistre le formulaire, sinon après 25 s.
+// Renvoie 1 si les réglages ont changé, 0 sinon, -1 si le serveur ne connaît pas /attente (ancien serveur).
+int attendreChangement() {
+  Requete r;
+  int code = r.get(serverUrl + "/api/v2/panel/" + panelId + "/attente?rev=" + String(revision), 32000);
+  if (code == 404) return -1;
+  if (code != HTTP_CODE_OK) { vTaskDelay(pdMS_TO_TICKS(3000)); return 0; }
+  JsonDocument doc;
+  if (deserializeJson(doc, r.http.getStream())) return 0;
+  long rev = doc["rev"] | -1L;
+  return rev != revision ? 1 : 0;
+}
+
 void tacheReseau(void *) {
   unsigned long dernierServeur = 0, derniereMeteo = 0, dernieresNouvelles = 0;
-  bool debut = true;
+  bool debut = true, aRelire = false, attenteDispo = true;
   for (;;) {
     bool wifi = WiFi.status() == WL_CONNECTED;
     validerFirmware(wifi);
     unsigned long ms = millis();
-    if (wifi && (debut || ms - dernierServeur >= intervalle)) {
+    // sans /attente sur le serveur, on relit toutes les 15 s
+    unsigned long periode = attenteDispo ? intervalle : min(intervalle, 15000UL);
+    if (wifi && (debut || aRelire || ms - dernierServeur >= periode)) {
       debut = false;
+      aRelire = false;
       dernierServeur = ms;
       bool ok = chargerServeur();
       if (ok) { premierContact = true; Serial.println("Serveur : réglages lus"); }
@@ -675,7 +719,13 @@ void tacheReseau(void *) {
         }
       }
     }
-    vTaskDelay(pdMS_TO_TICKS(500));
+    if (wifi && serveurOk && attenteDispo) {
+      int r = attendreChangement();
+      if (r == 1) { aRelire = true; Serial.println("Réglages changés sur le serveur"); }
+      if (r == -1) attenteDispo = false;
+    } else {
+      vTaskDelay(pdMS_TO_TICKS(500));
+    }
   }
 }
 

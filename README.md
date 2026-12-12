@@ -43,7 +43,7 @@ docker compose up -d --build
 
 Dans le proxy (openresty / Nginx Proxy Manager), fais pointer `ledpanel.duckdns.org` vers le port `8006` de cette machine.
 
-**Ne force pas le HTTPS** sur ce domaine. Les panneaux lisent `http://ledpanel.duckdns.org/` en HTTP simple : une redirection vers HTTPS les couperait. La page `/admin` peut quand même passer par HTTPS si tu y accèdes en `https://`.
+**Ne force pas le HTTPS** (« Force SSL ») sur ce domaine tant qu'il reste des panneaux d'origine : ils lisent `http://ledpanel.duckdns.org/` en HTTP simple et ne suivent pas la redirection. Les panneaux 2.0.3 et plus la suivent, et passent en HTTPS d'eux-mêmes. La page `/admin` peut toujours passer par HTTPS si tu y accèdes en `https://`.
 
 Les données sont dans `./data` : `panels.json` pour les réglages, `firmware/` pour les binaires OTA. C'est le dossier à sauvegarder.
 
@@ -64,7 +64,7 @@ Les colonnes `idpanel`, `type1-3`, `txt1-3`, `rgbrow1-3`, `vitesse`, `rgbframe`,
 
 Un seul binaire sert à tous les panneaux : l'ID et l'adresse du serveur sont enregistrés dans le panneau.
 
-- **Avec le serveur :** le panneau lit `/api/v2/panel/<id>` chaque minute. Il affiche soit les 3 rangées (comme avant), soit le **tableau de bord** : heure, date, météo de Bromont et d'Orford (icône, température, humidité, conditions), puis le message et les actualités qui défilent.
+- **Avec le serveur :** le panneau lit `/api/v2/panel/<id>`, puis garde une requête `/attente` ouverte : le serveur y répond dès qu'on enregistre le formulaire ou qu'on publie un firmware, donc le changement arrive en une seconde environ. Sans changement, il relit tout chaque minute (météo, actualités). Les panneaux d'origine relisent `/<id>.json` toutes les 10 s. Il affiche soit les 3 rangées (comme avant), soit le **tableau de bord** : heure, date, météo de Bromont et d'Orford (icône, température, humidité, conditions), puis le message et les actualités qui défilent.
 - **Serveur hors ligne :** le panneau passe seul au tableau de bord. Il prend l'heure par NTP, la météo chez Open-Meteo et les actualités chez Radio-Canada, et garde le dernier message reçu. Un point rouge en haut à droite le signale.
 - **Mise à jour OTA :** publie un `.bin` dans `/admin`. Chaque panneau 2.x plus ancien le télécharge, vérifie son MD5, l'installe et redémarre. S'il ne retrouve pas le réseau dans les 5 minutes, il revient seul à l'ancien firmware.
 - **Wi-Fi, ID et serveur :** sans Wi-Fi connu, le panneau ouvre le réseau **LedPanel**. Une fois connecté, son portail reste ouvert 10 minutes à son adresse IP. On peut y changer le Wi-Fi, l'ID du panneau et l'adresse du serveur.
