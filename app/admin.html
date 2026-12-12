@@ -58,6 +58,7 @@
 
   <section class="card"><h2>Sources</h2>
     <p><b>Bromont :</b> <span id="bromont" class="dim"></span></p>
+    <p><b>Orford :</b> <span id="orford" class="dim"></span></p>
     <ol id="news" class="dim"></ol>
   </section>
 </main>
@@ -93,6 +94,7 @@ async function load() {
   const w = state.weather || {};
   $('meteo').textContent = ['bromont', 'orford'].map(n => w[n] ? `${n[0].toUpperCase() + n.slice(1)} ${w[n].t}°C ${w[n].h}%` : '').join(' · ');
   $('bromont').textContent = state.bromont;
+  $('orford').textContent = state.orford;
   $('news').innerHTML = (state.news || []).map(n => `<li>${esc(n)}</li>`).join('');
 }
 

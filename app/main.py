@@ -67,12 +67,17 @@ TYPES = {
     "message": "Message personnalisé", "time": "Heure", "date": "Date (samedi 12 décembre)",
     "weather": "Température", "weather_full": "Météo détaillée (ressenti, vent)",
     "weather_icon": "Icône météo", "forecast": "Prévisions de demain", "sun": "Lever et coucher du soleil",
-    "countdown": "Compte à rebours", "news": "Actualités", "bromont": "Conditions de ski à Bromont",
+    "countdown": "Compte à rebours", "news": "Actualités", "ski": "Conditions de ski",
     "dicton": "Dicton du jour",
 }
+# Le choix propre à chaque rangée (champ opt1..3) selon son type
+MONTAGNES = {"bromont": "Bromont", "orford": "Mont-Orford"}
+FORMATS_DATE = {"long": "samedi 12 décembre", "court": "sam 12 déc", "num": "12/12/2026", "iso": "2026-12-12"}
+TYPES_METEO = ("weather", "weather_full", "weather_icon", "forecast", "sun")
 JOURS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
 MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre",
         "octobre", "novembre", "décembre"]
+MOIS_COURT = ["jan", "fév", "mars", "avr", "mai", "juin", "juil", "août", "sept", "oct", "nov", "déc"]
 DICTONS = [
     "Petit train va loin.", "Qui va à la chasse perd sa place.", "Après la pluie, le beau temps.",
     "Il ne faut pas vendre la peau de l'ours avant de l'avoir tué.", "Tout vient à point à qui sait attendre.",
@@ -120,6 +125,7 @@ DEFAULT_PANEL = {
     "idpanel": "",
     "type1": "time", "type2": "weather", "type3": "news",
     "txt1": "", "txt2": "", "txt3": "",
+    "opt1": "", "opt2": "", "opt3": "",   # ville (météo), montagne (ski) ou format (date) de chaque rangée
     "rgbrow1": "255.255.255", "rgbrow2": "173.216.230", "rgbrow3": "255.165.0",
     "vitesse": "35",
     "rgbframe": "0.0.0",        # 0.0.0 : pas de cadre
@@ -244,6 +250,28 @@ WMO_FR = {0: "Ciel clair", 1: "Dégagé", 2: "Éclaircies", 3: "Couvert", 45: "B
           95: "Orage", 96: "Orage", 99: "Orage"}
 
 
+async def orford() -> str:
+    """« Pistes: 2/43 Remontées: 3/7 Ouvert: 8% surface: Neige damée accumulation: 12cm »."""
+    async def fetch():
+        async with httpx.AsyncClient(timeout=12, follow_redirects=True,
+                                     headers={"User-Agent": "Mozilla/5.0"}) as c:
+            r = await c.get("https://montorford.com/fr-ca/hiver/conditions-ski/")
+            r.raise_for_status()
+        t = html.unescape(re.sub(r"<script.*?</script>|<style.*?</style>", "", r.text, flags=re.S))
+        t = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", t))
+        pistes = re.search(r"Pistes\s+(\d+)\s*/\s*(\d+)", t)
+        remontees = re.search(r"Remontées\s+(\d+)\s*/\s*(\d+)", t)
+        ouvert = re.search(r"Statut d'ouverture\s+(\d+)\s*%", t)
+        surf = re.search(r"surface\s+(.+?)\s+couverture", t)
+        a = t.find("Neige cm pouces")
+        neige = t[a:t.find(" base ", a)] if a >= 0 else ""
+        cm = max([int(x) for x in re.findall(r"(\d+)\s*cm", neige)] or [0])
+        f = lambda m: f"{m[1]}/{m[2]}" if m else "?"
+        return (f"Pistes: {f(pistes)} Remontées: {f(remontees)} Ouvert: {ouvert[1] if ouvert else '?'}% "
+                f"surface: {surf[1] if surf else '?'} accumulation: {cm}cm")
+    return await cached("orford", 1800, fetch) or "Données Orford non disponibles"
+
+
 def icone_de(code: int | None) -> str:
     """Les six noms d'icônes de l'ancien flux n8n."""
     if code is None:
@@ -312,10 +340,14 @@ ASCII = str.maketrans("éèêëàâäîïôöùûüçÉÈÊÀÂÎÔÙÇ’‘«�
 
 
 async def legacy_json(p: dict, ascii_only: bool) -> dict:
-    w = await weather(p["meteodata"] or VILLES["bromont"][1])
-
     async def message_de(n: int) -> str:
         t = str(p[f"type{n}"] or "message").lower()
+        opt = str(p.get(f"opt{n}") or "")
+        if t == "bromont":  # ancien nom du type (table n8n)
+            t, opt = "ski", "bromont"
+        w = None
+        if t in TYPES_METEO:  # chaque rangée peut avoir sa ville ; sinon celle du panneau
+            w = await weather(VILLES[opt][1] if opt in VILLES else (p["meteodata"] or VILLES["bromont"][1]))
         if t == "time":
             return "autodate"
         if t == "weather":
@@ -324,10 +356,16 @@ async def legacy_json(p: dict, ascii_only: bool) -> dict:
             return " - ".join(await news()) or "Pas de nouvelles"
         if t == "weather_icon":
             return f"{PUBLIC_URL}/{icone_de(w['c'] if w else None)}.jpg"
-        if t == "bromont":
-            return await bromont()
+        if t == "ski":
+            return await orford() if opt == "orford" else await bromont()
         now = datetime.now(TZ)
         if t == "date":
+            if opt == "court":
+                return f"{JOURS[now.weekday()][:3]} {now.day} {MOIS_COURT[now.month - 1]}"
+            if opt == "num":
+                return now.strftime("%d/%m/%Y")
+            if opt == "iso":
+                return now.strftime("%Y-%m-%d")
             return f"{JOURS[now.weekday()]} {now.day} {MOIS[now.month - 1]}"
         if t == "weather_full":
             return f"{round(w['t'])}°C ressenti {w['r']}° vent {w['v']} km/h {WMO_FR.get(w['c'], '')}" if w else "Météo indisponible"
@@ -504,7 +542,8 @@ async def form_get(pid: str):
     p.pop("notif", None)
     return {"panel": p, "known": pid in store["panels"], "villes": {k: v[0] for k, v in VILLES.items()},
             "ville": next((k for k, v in VILLES.items() if v[1] == p["meteodata"]), ""),
-            "couleurs": COULEURS, "types": TYPES}
+            "couleurs": COULEURS, "types": TYPES, "montagnes": MONTAGNES, "formats_date": FORMATS_DATE,
+            "types_meteo": TYPES_METEO}
 
 
 @app.get("/api/form/{pid}/apercu")
@@ -527,6 +566,9 @@ async def form_post(pid: str, request: Request):
             out[f"type{n}"] = body[f"type{n}"] if body[f"type{n}"] in TYPES else "message"
         if f"txt{n}" in body:
             out[f"txt{n}"] = str(body[f"txt{n}"])[:300]
+        if f"opt{n}" in body:
+            o = str(body[f"opt{n}"])
+            out[f"opt{n}"] = o if o in VILLES or o in MONTAGNES or o in FORMATS_DATE else ""
     for k in ("rgbrow1", "rgbrow2", "rgbrow3", "rgbframe", "rgbmsg"):
         if k in body:
             out[k] = "%d.%d.%d" % tuple(rgb(body[k]).values())
@@ -577,7 +619,7 @@ async def admin_page(_=Depends(admin)):
 @app.get("/admin/api/state")
 async def admin_state(_=Depends(admin)):
     return {"panels": {k: panel_conf(k) | {"seen": v.get("seen", {})} for k, v in store["panels"].items()},
-            "firmware": store.get("firmware"), "news": await news(), "bromont": await bromont(),
+            "firmware": store.get("firmware"), "news": await news(), "bromont": await bromont(), "orford": await orford(),
             "weather": {k: await weather(v) for k, v in DASHBOARD.items()}}
 
 

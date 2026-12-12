@@ -157,12 +157,14 @@ async function ouvrir(id) {
   $('#choixId').hidden = true; f.hidden = false; $('#titreId').textContent = pid + (meta.known ? '' : ' (nouveau)');
   f.name.value = p.name; f.message.value = p.message;
   f.querySelector(`input[name=mode][value=${p.mode}]`).checked = true;
+  for (const n of [1, 2, 3]) if (p['type' + n] === 'bromont') { p['type' + n] = 'ski'; p['opt' + n] = 'bromont'; }   // ancien nom
   $('#rangees').innerHTML = [1, 2, 3].map(n => `
     <div class="rangee"><label>Rangée ${n}</label>
       <div class="grid">
         <select name="type${n}">${Object.entries(meta.types).map(([k, t]) => opt(k, t, p['type' + n] === k)).join('')}</select>
         ${selectCouleur('rgbrow' + n, p['rgbrow' + n])}
       </div>
+      <select name="opt${n}" data-val="${p['opt' + n] || ''}" style="margin-top:8px"></select>
       <input name="txt${n}" maxlength="300" placeholder="Votre message" value="${(p['txt' + n] || '').replace(/"/g, '&quot;')}" style="margin-top:8px">
     </div>`).join('');
   $('#ville').innerHTML = Object.entries(meta.villes).map(([k, t]) => opt(k, t, meta.ville === k)).join('');
@@ -177,6 +179,19 @@ async function ouvrir(id) {
   direct();
 }
 
+// Le 3e menu d'une rangée : la ville (météo), la montagne (ski) ou le format (date)
+function choixRangee(sel, type) {
+  let choix = null;
+  if (meta.types_meteo.includes(type)) choix = {'': 'Ville du panneau (' + (meta.villes[$('#ville').value] || '') + ')', ...meta.villes};
+  else if (type === 'ski') choix = meta.montagnes;
+  else if (type === 'date') choix = {long: 'samedi 12 décembre', court: 'sam 12 déc', num: '12/12/2026', iso: '2026-12-12'};
+  sel.hidden = !choix;
+  if (!choix || sel.dataset.type === type) return;   // ne reconstruit que si le type change
+  const garder = sel.dataset.type ? '' : sel.dataset.val;
+  sel.dataset.type = type;
+  sel.innerHTML = Object.entries(choix).map(([k, t]) => opt(k, t, k === garder)).join('');
+}
+
 function maj() {
   const f = $('#f'), dash = f.mode.value === 'dashboard';
   $('#carteMessage').hidden = !dash;
@@ -184,6 +199,7 @@ function maj() {
     : 'Chaque rangée montre ce que tu choisis ci-dessous.';
   for (const n of [1, 2, 3]) {
     const t = f['type' + n].value;
+    choixRangee(f['opt' + n], t);
     f['txt' + n].hidden = !['message', 'countdown'].includes(t);
     f['txt' + n].placeholder = t === 'countdown' ? 'AAAA-MM-JJ Texte  (ex. 2026-12-25 Noël)' : 'Votre message';
   }
@@ -199,7 +215,7 @@ function dessiner() {   // aperçu grossier : bandes de couleur par rangée + ca
   if (cadre && cadre !== '0.0.0') { c.strokeStyle = cssRgb(cadre); c.lineWidth = 1; c.strokeRect(0.5, 0.5, 63, 63); }
   c.font = '9px monospace'; c.textBaseline = 'top';
   const noms = {message: 'MSG', time: '12:34', date: 'sam 12', weather: 'T:-3', weather_full: '-3 ress', weather_icon: '☀',
-    forecast: 'Demain', sun: 'Lever', countdown: 'J-13', news: 'NEWS', bromont: 'SKI', dicton: 'Dicton'};
+    forecast: 'Demain', sun: 'Lever', countdown: 'J-13', news: 'NEWS', ski: 'SKI', dicton: 'Dicton'};
   [4, 24, 44].forEach((y, i) => {
     const n = i + 1, t = f['type' + n].value;
     c.fillStyle = cssRgb(f['rgbrow' + n].value);

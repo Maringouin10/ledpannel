@@ -25,7 +25,7 @@ Le formulaire propose, pour chacune des 3 rangées :
 |---|---|
 | Message personnalisé | le texte saisi |
 | Heure | `autodate`, que le panneau remplace par l'heure |
-| Date | `samedi 12 décembre` |
+| Date | au choix : `samedi 12 décembre`, `sam 12 déc`, `12/12/2026` ou `2026-12-12` |
 | Température | `T:-3`, dans la ville choisie (Montréal, Sherbrooke, Saint-Jean-sur-Richelieu, Bromont, Orford, Granby) |
 | Météo détaillée | `-3°C ressenti -8° vent 20 km/h Neige` |
 | Icône météo | l'URL de l'icône du temps actuel |
@@ -33,8 +33,10 @@ Le formulaire propose, pour chacune des 3 rangées :
 | Lever et coucher du soleil | `Lever 07:20 Coucher 16:07` |
 | Compte à rebours | à partir de `2026-12-25 Noël` dans le champ texte : `Noël dans 13 j`, puis `dans 5 h 12`, puis `c'est le jour !` |
 | Actualités | les 5 premières manchettes de Radio-Canada |
-| Conditions de ski à Bromont | `Village: 17% Lac: 0% Épinettes: 0% surface: Granuleuse epaisseur: 2cm`, lu directement sur bromontmontagne.com |
+| Conditions de ski | au choix :<br>**Bromont** : `Village: 17% Lac: 0% Épinettes: 0% surface: Granuleuse epaisseur: 2cm` (bromontmontagne.com)<br>**Mont-Orford** : `Pistes: 2/43 Remontées: 3/7 Ouvert: 8% surface: Neige damée accumulation: 12cm` (montorford.com) |
 | Dicton du jour | un dicton différent chaque jour |
+
+Chaque rangée météo (température, météo détaillée, icône, prévisions, soleil) choisit **sa propre ville** : une rangée peut montrer Bromont et la suivante Orford. Sans choix, c'est la ville du panneau.
 
 Le formulaire règle aussi :
 - la couleur de chaque rangée, la vitesse de défilement et le cadre (couleur et style 1 à 10) ;
