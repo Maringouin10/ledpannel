@@ -214,7 +214,7 @@ function dessiner() {   // aperçu grossier : bandes de couleur par rangée + ca
   const cadre = f.rgbframe.value;
   if (cadre && cadre !== '0.0.0') { c.strokeStyle = cssRgb(cadre); c.lineWidth = 1; c.strokeRect(0.5, 0.5, 63, 63); }
   c.font = '9px monospace'; c.textBaseline = 'top';
-  const noms = {message: 'MSG', time: '12:34', date: 'sam 12', weather: 'T:-3', weather_full: '-3 ress', weather_icon: '☀',
+  const noms = {message: 'MSG', time: '12:34', date: 'sam 12', weather: 'T:-3', icon_temp: '☀ -3°', weather_full: '-3 ress', weather_icon: '☀',
     forecast: 'Demain', sun: 'Lever', countdown: 'J-13', news: 'NEWS', ski: 'SKI', dicton: 'Dicton'};
   [4, 24, 44].forEach((y, i) => {
     const n = i + 1, t = f['type' + n].value;
@@ -229,7 +229,7 @@ async function direct() {   // le texte réel des rangées, calculé par le serv
   const esc = t => String(t).replace(/</g, '&lt;');
   $('#direct').innerHTML = a.mode === 'dashboard'
     ? '<li>Tableau de bord : heure, date, météo Bromont/Orford, message et actualités</li>'
-    : a.rows.map(r => `<li>${r === 'autodate' ? 'Heure (HH:MM)' : /\.jpg$/.test(r) ? 'Icône météo : ' + esc(r.split('/').pop().replace('.jpg', '')) : esc(r)}</li>`).join('');
+    : a.rows.map(r => `<li>${r === 'autodate' ? 'Heure (HH:MM)' : /^http\S*\.jpg/.test(r) ? 'Icône météo : ' + esc(r.split(' ')[0].split('/').pop().replace('.jpg', '')) + (r.includes(' ') ? ' + ' + esc(r.slice(r.indexOf(' ') + 1)) : '') : esc(r)}</li>`).join('');
   $('#directEtat').textContent = (a.power ? 'Allumé' : 'Éteint (hors des heures d\'ouverture)') + ' · luminosité ' + Math.round(a.brightness / 255 * 100) + ' %';
 }
 

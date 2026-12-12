@@ -5,7 +5,7 @@
 // - mise à jour OTA tirée du serveur, avec retour automatique à l'ancien firmware s'il ne démarre pas bien
 // - l'ID du panneau et l'adresse du serveur sont dans la NVS (réglables dans le portail Wi-Fi « LedPanel »),
 //   donc le même binaire sert à tous les panneaux
-#define FW_VERSION "2.0.4"
+#define FW_VERSION "2.0.5"
 
 #include <ESP32-HUB75-MatrixPanel-I2S-DMA.h>
 #include <WiFi.h>
@@ -79,6 +79,7 @@ struct RowData {
   int cursorX = 0, yPos = 0, textWidth = 0, fontSize = 2;
   bool isImage = false, isSplit = false;
   uint16_t *imgBuffer = nullptr;
+  String imgAFaire;   // image à télécharger, hors du verrou d'affichage
 };
 struct FrameData {
   bool enabled; uint8_t r, g, b; int mode; uint16_t color565; unsigned long animCounter; int width;
@@ -253,26 +254,50 @@ void updateTimeInMessages() {
   }
 }
 
-void downloadImageToRow(const String &url, int i) {
-  Requete r;
-  if (r.get(url, 5000) != HTTP_CODE_OK) return;
-  int n = r.http.getSize();
-  if (n <= 0 || n >= 15000) return;
-  uint8_t *jpg = (uint8_t *)malloc(n);
-  if (!jpg) return;
-  r.http.getStreamPtr()->readBytes(jpg, n);
-  if (rows[i].imgBuffer) free(rows[i].imgBuffer);
-  rows[i].imgBuffer = (uint16_t *)calloc(IMAGE_WIDTH_MAX * IMAGE_HEIGHT, sizeof(uint16_t));
-  if (rows[i].imgBuffer) {
-    tempBufferPtr = rows[i].imgBuffer; tempImgW = IMAGE_WIDTH_MAX; tempImgH = IMAGE_HEIGHT;
-    TJpgDec.setCallback(memory_output);
-    TJpgDec.drawJpg(0, 0, jpg, n);
+void downloadImageToRow(const String &url, int i) { rows[i].imgAFaire = url; }
+
+// Télécharge les images des rangées. Appelée sans le verrou et sans autre connexion ouverte :
+// deux connexions HTTPS à la fois épuisent la mémoire de l'ESP32.
+void telechargerImages() {
+  for (int i = 0; i < 3; i++) {
+    String url;
+    { Verrou v; url = rows[i].imgAFaire; rows[i].imgAFaire = ""; }
+    if (!url.length()) continue;
+    if (serverUrl.startsWith("https://") && url.startsWith("http://")) url.replace("http://", "https://");
+    uint16_t *buf = nullptr;
+    {
+      Requete r;
+      int code = r.get(url, 8000);
+      int n = code == HTTP_CODE_OK ? r.http.getSize() : -1;
+      if (n > 0 && n < 15000) {
+        uint8_t *jpg = (uint8_t *)malloc(n);
+        if (jpg) {
+          size_t lu = r.http.getStreamPtr()->readBytes(jpg, n);
+          buf = (uint16_t *)calloc(IMAGE_WIDTH_MAX * IMAGE_HEIGHT, sizeof(uint16_t));
+          if (buf && lu == (size_t)n) {
+            tempBufferPtr = buf; tempImgW = IMAGE_WIDTH_MAX; tempImgH = IMAGE_HEIGHT;
+            TJpgDec.setCallback(memory_output);
+            TJpgDec.drawJpg(0, 0, jpg, n);
+            tempBufferPtr = nullptr;
+          } else if (buf) { free(buf); buf = nullptr; }
+          free(jpg);
+        }
+      }
+      char err[80] = "";
+      if (code < 0) r.secure.lastError(err, sizeof err);
+      Serial.printf("Image rangée %d : %d, %d octets, %s (mémoire %u, bloc %u) %s %s\n", i + 1, code, n, buf ? "ok" : "ÉCHEC",
+                    ESP.getFreeHeap(), ESP.getMaxAllocHeap(), err, url.c_str());
+    }
+    if (!buf) { Verrou v; rows[i].rawMessage = ""; continue; }   // on réessaiera à la prochaine lecture
+    Verrou v;
+    if (rows[i].imgBuffer) free(rows[i].imgBuffer);
+    rows[i].imgBuffer = buf;
   }
-  free(jpg);
 }
 
 // Télécharge l'image de notification dans /notif.jpg ; l'affichage la montre 5 s
-void downloadNotif(const String &url) {
+void downloadNotif(String url) {
+  if (serverUrl.startsWith("https://") && url.startsWith("http://")) url.replace("http://", "https://");
   File f = LittleFS.open("/notif.jpg", "w");
   if (!f) return;
   int total = 0;
@@ -503,6 +528,10 @@ void dessinerDashboard(unsigned long ms) {
 
 // ------------------------------------------------------------------ réseau : serveur
 
+// Ce qui demande une autre connexion (images, alerte, mise à jour) attend que le JSON soit libéré :
+// la mémoire de l'ESP32 est trop fragmentée pour une connexion HTTPS pendant que le document est chargé.
+String notifAFaire, otaUrl, otaVersion;
+
 bool chargerServeur() {
   Requete r;
   int code = r.get(serverUrl + "/api/v2/panel/" + panelId, 8000);
@@ -510,6 +539,7 @@ bool chargerServeur() {
   r.retenirHttps();
   JsonDocument doc;
   if (deserializeJson(doc, r.http.getStream())) { Serial.println("Serveur : JSON invalide"); return false; }
+  r.http.end();   // libère la connexion avant d'en ouvrir d'autres (images, notification)
 
   String notif = doc["legacy"]["notif"] | "";
   {
@@ -540,6 +570,7 @@ bool chargerServeur() {
     heureOff = doc["legacy"]["closing_time"] | "";
     if (mode == "rows") appliquerLegacy(doc["legacy"]);
   }
+
   // le cache sert quand le serveur ne répond plus
   File f = LittleFS.open("/cache.json", "w");
   if (f) {
@@ -549,13 +580,13 @@ bool chargerServeur() {
     serializeJson(c, f);
     f.close();
   }
-  if (notif.startsWith("http")) downloadNotif(notif);
+  if (notif.startsWith("http")) notifAFaire = notif;
 
   JsonObject ota = doc["ota"];
   if (!ota.isNull()) {
     String ver = ota["version"] | "";
     String url = ota["url"] | "";
-    if (ver.length() && ver != FW_VERSION && url.length()) miseAJour(url, ver);
+    if (ver.length() && ver != FW_VERSION && url.length()) { otaUrl = url; otaVersion = ver; }
   }
   return true;
 }
@@ -712,6 +743,9 @@ void tacheReseau(void *) {
       dernierServeur = ms;
       bool ok = chargerServeur();
       if (ok) { premierContact = true; Serial.println("Serveur : réglages lus"); }
+      if (otaUrl.length()) { String u = otaUrl, v = otaVersion; otaUrl = ""; miseAJour(u, v); }
+      telechargerImages();
+      if (notifAFaire.length()) { String u = notifAFaire; notifAFaire = ""; downloadNotif(u); }
       { Verrou v; serveurOk = ok; }
       if (!ok) {   // serveur hors ligne : le panneau se débrouille seul
         if (!derniereMeteo || ms - derniereMeteo > 10 * 60000UL || !meteo[0].ok) {

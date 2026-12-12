@@ -29,6 +29,7 @@ Le formulaire propose, pour chacune des 3 rangées :
 | Température | `T:-3`, dans la ville choisie (Montréal, Sherbrooke, Saint-Jean-sur-Richelieu, Bromont, Orford, Granby) |
 | Météo détaillée | `-3°C ressenti -8° vent 20 km/h Neige` |
 | Icône météo | l'URL de l'icône du temps actuel |
+| Icône météo + température | la rangée coupée en deux : l'icône à gauche, la température à droite (`-3°`, ou `-12` en plus petit si ça ne tient pas) |
 | Prévisions de demain | `Demain -10°/-2° Neige 80% précip.` |
 | Lever et coucher du soleil | `Lever 07:20 Coucher 16:07` |
 | Compte à rebours | à partir de `2026-12-25 Noël` dans le champ texte : `Noël dans 13 j`, puis `dans 5 h 12`, puis `c'est le jour !` |

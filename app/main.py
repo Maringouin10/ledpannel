@@ -11,6 +11,7 @@ Administration (mot de passe ADMIN_PASSWORD)
 - GET /admin                panneaux, firmware OTA, import du CSV de n8n
 """
 import asyncio
+import contextvars
 import csv
 import hashlib
 import html
@@ -37,6 +38,13 @@ ALERT_DIR = DATA / "alertes"
 PANELS_FILE = DATA / "panels.json"
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
 PUBLIC_URL = os.environ.get("PUBLIC_URL", "http://ledpanel.duckdns.org").rstrip("/")
+# L'adresse des images et du firmware suit le protocole de la demande : derrière un proxy qui force
+# le HTTPS, une adresse http:// renverrait une redirection que les anciens panneaux ne suivent pas.
+_BASE = contextvars.ContextVar("base", default=PUBLIC_URL)
+
+
+def base_url() -> str:
+    return _BASE.get()
 NEWS_RSS = os.environ.get("NEWS_RSS", "https://ici.radio-canada.ca/info/rss/info")
 BROMONT_URL = "https://www.bromontmontagne.com/conditions-detaillees/"
 TZ = ZoneInfo("America/Toronto")
@@ -65,7 +73,7 @@ COULEURS = {
 }
 TYPES = {
     "message": "Message personnalisé", "time": "Heure", "date": "Date (samedi 12 décembre)",
-    "weather": "Température", "weather_full": "Météo détaillée (ressenti, vent)",
+    "weather": "Température", "icon_temp": "Icône météo + température", "weather_full": "Météo détaillée (ressenti, vent)",
     "weather_icon": "Icône météo", "forecast": "Prévisions de demain", "sun": "Lever et coucher du soleil",
     "countdown": "Compte à rebours", "news": "Actualités", "ski": "Conditions de ski",
     "dicton": "Dicton du jour",
@@ -73,7 +81,7 @@ TYPES = {
 # Le choix propre à chaque rangée (champ opt1..3) selon son type
 MONTAGNES = {"bromont": "Bromont", "orford": "Mont-Orford"}
 FORMATS_DATE = {"long": "samedi 12 décembre", "court": "sam 12 déc", "num": "12/12/2026", "iso": "2026-12-12"}
-TYPES_METEO = ("weather", "weather_full", "weather_icon", "forecast", "sun")
+TYPES_METEO = ("weather", "icon_temp", "weather_full", "weather_icon", "forecast", "sun")
 JOURS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
 MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre",
         "octobre", "novembre", "décembre"]
@@ -97,6 +105,15 @@ DICTONS = [
 FW_DIR.mkdir(parents=True, exist_ok=True)
 ALERT_DIR.mkdir(parents=True, exist_ok=True)
 app = FastAPI(title="LedPanel", docs_url=None, redoc_url=None)
+
+
+@app.middleware("http")
+async def protocole(request: Request, call_next):
+    if request.url.scheme == "https" and PUBLIC_URL.startswith("http://"):
+        _BASE.set("https://" + PUBLIC_URL[len("http://"):])
+    else:
+        _BASE.set(PUBLIC_URL)
+    return await call_next(request)
 security = HTTPBasic()
 lock = asyncio.Lock()
 
@@ -354,8 +371,20 @@ async def legacy_json(p: dict, ascii_only: bool) -> dict:
             return f"T:{round(w['t'])}" if w else "T:??"
         if t == "news":
             return " - ".join(await news()) or "Pas de nouvelles"
+        if t == "icon_temp":
+            # « URL texte » : les panneaux coupent la rangée en deux, icône à gauche, texte à droite (32 px).
+            # On prend le texte le plus lisible qui tient : en taille 2, un caractère fait 12 px.
+            url = f"{base_url()}/{icone_de(w['c'] if w else None)}.jpg"
+            if not w:
+                return f"{url} ?"
+            v = round(w["t"])
+            for txt, taille in ((f"{v}°", 2), (f"{v}", 2), (f"{v}°C", 1), (f"{v}°", 1)):
+                if 6 * taille * len(txt) - taille <= 32:
+                    tailles[n] = taille
+                    return f"{url} {txt}"
+            return f"{url} {v}"
         if t == "weather_icon":
-            return f"{PUBLIC_URL}/{icone_de(w['c'] if w else None)}.jpg"
+            return f"{base_url()}/{icone_de(w['c'] if w else None)}.jpg"
         if t == "ski":
             return await orford() if opt == "orford" else await bromont()
         now = datetime.now(TZ)
@@ -383,12 +412,12 @@ async def legacy_json(p: dict, ascii_only: bool) -> dict:
             return compte_a_rebours(p[f"txt{n}"] or "", now)
         return p[f"txt{n}"] or ""
 
-    rows = {}
+    rows, tailles = {}, {}
     for n in (1, 2, 3):
         msg = await message_de(n)
         if ascii_only:  # l'ancien firmware n'affiche pas les accents
             msg = msg.translate(ASCII)
-        rows[f"row{n}"] = {"message": msg, **rgb(p[f"rgbrow{n}"]), "size": 2}
+        rows[f"row{n}"] = {"message": msg, **rgb(p[f"rgbrow{n}"]), "size": tailles.get(n, 2)}
     fr = rgb(p["rgbframe"])
     return {
         "power": allume_maintenant(p["onhour"], p["offhour"]),
@@ -454,7 +483,7 @@ async def panel_v2(pid: str, request: Request):
     ota = None
     f = store.get("firmware")
     if p["ota"] and f and version_tuple(f["version"]) > version_tuple(fw or "0"):
-        ota = {"version": f["version"], "url": f"{PUBLIC_URL}/firmware/{f['file']}", "md5": f["md5"]}
+        ota = {"version": f["version"], "url": f"{base_url()}/firmware/{f['file']}", "md5": f["md5"]}
     return {
         "id": pid, "rev": revision(pid), "name": p["name"], "mode": p["mode"], "brightness": luminosite(p),
         "power": legacy["power"], "interval": 60,
@@ -484,7 +513,7 @@ async def envoyer_alerte(pids: list[str], texte: str, couleur) -> str:
     nom = secrets.token_hex(6)
     c = rgb(couleur or "255.60.40")
     (ALERT_DIR / f"{nom}.jpg").write_bytes(alerte_jpeg(texte.strip()[:80], (c["r"], c["g"], c["b"])))
-    url = f"{PUBLIC_URL}/alerte/{nom}.jpg"
+    url = f"{base_url()}/alerte/{nom}.jpg"
     async with lock:
         for pid in pids:
             store["panels"].setdefault(pid, {})["notif"] = url
