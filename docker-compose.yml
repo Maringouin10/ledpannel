@@ -1,0 +1,13 @@
+services:
+  ledpanel:
+    build: .
+    container_name: ledpanel
+    restart: unless-stopped
+    ports:
+      - "8080:8080"      # derrière ton proxy (openresty) : ledpanel.duckdns.org -> ce port, en HTTP
+    environment:
+      ADMIN_PASSWORD: "change-moi"
+      PUBLIC_URL: "http://ledpanel.duckdns.org"
+      TZ: America/Toronto
+    volumes:
+      - ./data:/data     # panels.json et firmware/ : à sauvegarder

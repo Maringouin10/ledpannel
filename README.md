@@ -1,0 +1,97 @@
+# Panneaux LED
+
+Serveur Docker des panneaux LED 64×64 (HUB75 + ESP32) de `ledpanel.duckdns.org`, et leur firmware.
+
+Il remplace l'ancien montage : le flux n8n (formulaire, Gemini, FTP vers le Synology), qui écrivait `/<id>.json` toutes les 2 h.
+Maintenant, le conteneur calcule le JSON à chaque demande d'un panneau.
+
+## Ce que fait le serveur
+
+| Adresse | Pour qui | Contenu |
+|---|---|---|
+| `/form.html?id=2` | les gens | formulaire de personnalisation d'un panneau (remplace le formulaire n8n) |
+| `/<id>.json` | panneaux d'origine (v0.9) | le même JSON qu'avant : `row1..3`, `frame`, `scroll_speed`, `power`… |
+| `/api/v2/panel/<id>` | panneaux 2.x | le même contenu, plus la météo de Bromont et d'Orford, les actualités et la mise à jour OTA |
+| `/<icone>.jpg` | panneaux | icônes météo 62×20 : `soleil`, `nuageu`, `neige`, `pluiefaible`, `pluieforte`, `orage` |
+| `/admin` | toi (mot de passe) | état des panneaux, publication du firmware OTA, import du CSV de n8n |
+
+Les anciens liens n8n (`/form.html?id%20du%20panneau%20(écrit%20a%20l'arriere)=2`) marchent toujours.
+
+### Contenu des rangées
+
+Le formulaire propose, pour chacune des 3 rangées :
+
+- **Message personnalisé** : le texte saisi.
+- **Heure** : `autodate`, que le panneau remplace par l'heure.
+- **Température** : `T:-3`, dans la ville choisie (Montréal, Sherbrooke, Saint-Jean-sur-Richelieu, Bromont, Orford, Granby).
+- **Icône météo** : l'URL de l'icône qui correspond au temps actuel.
+- **Actualités** : les 5 premières manchettes de Radio-Canada.
+- **Conditions de ski à Bromont** : `Village: 17% Lac: 0% Épinettes: 0% surface: Granuleuse epaisseur: 2cm`, lu directement sur bromontmontagne.com (plus besoin de Gemini).
+
+Le formulaire règle aussi la couleur de chaque rangée, la vitesse de défilement, le cadre (couleur et style 1 à 10) et les heures d'ouverture et de fermeture. En dehors de ces heures, le panneau est éteint.
+
+Sources de données, sans clé d'API : la météo vient d'[Open-Meteo](https://open-meteo.com), les actualités du flux RSS de Radio-Canada. Les réponses sont gardées en cache 10 à 30 minutes.
+
+## Installation sur le serveur
+
+```bash
+git clone git@github.com:Maringouin10/ledpannel.git
+cd ledpannel
+nano docker-compose.yml        # change ADMIN_PASSWORD
+docker compose up -d --build
+```
+
+Dans le proxy (openresty / Nginx Proxy Manager), fais pointer `ledpanel.duckdns.org` vers le port `8080` de cette machine.
+
+**Ne force pas le HTTPS** sur ce domaine. Les panneaux lisent `http://ledpanel.duckdns.org/` en HTTP simple : une redirection vers HTTPS les couperait. La page `/admin` peut quand même passer par HTTPS si tu y accèdes en `https://`.
+
+Les données sont dans `./data` : `panels.json` pour les réglages, `firmware/` pour les binaires OTA. C'est le dossier à sauvegarder.
+
+Pour une mise à jour du serveur :
+
+```bash
+git pull && docker compose up -d --build
+```
+
+### Reprendre les panneaux de n8n
+
+1. Dans n8n, exporte la table **ledpannel** en CSV.
+2. Ouvre `/admin`, section « Importer les panneaux de n8n », et envoie le fichier.
+
+Les colonnes `idpanel`, `type1-3`, `txt1-3`, `rgbrow1-3`, `vitesse`, `rgbframe`, `framestate`, `onhour`, `offhour` et `meteodata` sont reprises telles quelles.
+
+## Firmware 2.x (`firmware/ledpanel`)
+
+Un seul binaire sert à tous les panneaux : l'ID et l'adresse du serveur sont enregistrés dans le panneau.
+
+- **Avec le serveur :** le panneau lit `/api/v2/panel/<id>` chaque minute. Il affiche soit les 3 rangées (comme avant), soit le **tableau de bord** : heure, date, météo de Bromont et d'Orford (icône, température, humidité, conditions), puis le message et les actualités qui défilent.
+- **Serveur hors ligne :** le panneau passe seul au tableau de bord. Il prend l'heure par NTP, la météo chez Open-Meteo et les actualités chez Radio-Canada, et garde le dernier message reçu. Un point rouge en haut à droite le signale.
+- **Mise à jour OTA :** publie un `.bin` dans `/admin`. Chaque panneau 2.x plus ancien le télécharge, vérifie son MD5, l'installe et redémarre. S'il ne retrouve pas le réseau dans les 5 minutes, il revient seul à l'ancien firmware.
+- **Wi-Fi, ID et serveur :** sans Wi-Fi connu, le panneau ouvre le réseau **LedPanel**. Une fois connecté, son portail reste ouvert 10 minutes à son adresse IP. On peut y changer le Wi-Fi, l'ID du panneau et l'adresse du serveur.
+
+### Compiler et publier
+
+```bash
+firmware/ledpanel/compiler.sh     # crée firmware/ledpanel/build/ledpanel.ino.bin
+```
+
+Le script ajoute des options qui retirent le débogage de WiFiManager. Sans elles, le binaire dépasse la place d'une partition OTA (1,25 Mo, schéma « Default 4MB with spiffs »). Dans l'IDE Arduino, la compilation échoue donc de quelques centaines d'octets : passe par le script.
+
+Avant de publier, augmente `FW_VERSION` dans `ledpanel.ino`. Le serveur lit ce numéro dans le binaire, grâce au marqueur `LPFW:`. Les panneaux s'en servent pour savoir s'ils sont à jour.
+
+### Première installation sur un panneau d'origine
+
+Les panneaux v0.9 ne savent pas se mettre à jour seuls : il faut les flasher une fois par USB. Le Wi-Fi enregistré est conservé.
+
+```bash
+BOOT=~/Library/Arduino15/packages/esp32/hardware/esp32/3.3.3/tools/partitions/boot_app0.bin
+cd firmware/ledpanel/build
+python3 -m esptool --port /dev/cu.usbserial-110 --baud 115200 write_flash -z \
+  0x1000 ledpanel.ino.bootloader.bin 0x8000 ledpanel.ino.partitions.bin 0xe000 "$BOOT" 0x10000 ledpanel.ino.bin
+```
+
+Reste à 115200 bauds : la liaison USB de ces cartes perd des données à plus haute vitesse.
+
+Ensuite, si le panneau n'est pas le n° 2, ouvre `http://<ip-du-panneau>/param` dans les 10 minutes qui suivent son démarrage et règle son ID.
+
+Brochage HUB75 : R1 25, G1 26, B1 27, R2 14, G2 12, B2 13, A 23, B 19, C 5, D 17, E 18, CLK 16, LAT 4, OE 15.

@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Personnalisation du panneau LED</title>
+<style>
+  :root { --bg:#0e1014; --card:#171a21; --line:#2a2f3a; --txt:#eceef3; --dim:#8d95a6; --acc:#ffb020; --ok:#3ecf6e; --bad:#ef5350 }
+  * { box-sizing:border-box }
+  body { margin:0; font:16px/1.45 system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--txt) }
+  main { max-width:640px; margin:0 auto; padding:24px 18px 60px }
+  h1 { font-size:22px; margin:0 0 4px } h2 { font-size:16px; margin:0 0 12px }
+  .dim { color:var(--dim) } .small { font-size:13px }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-top:16px }
+  label { display:block; font-size:13px; color:var(--dim); margin:12px 0 5px }
+  input,select { width:100%; background:#0b0d10; color:var(--txt); border:1px solid var(--line); border-radius:8px; padding:10px; font:inherit }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:12px }
+  .rangee { border-top:1px solid var(--line); padding-top:6px; margin-top:12px }
+  .rangee:first-of-type { border:0; margin:0; padding:0 }
+  .seg { display:flex; gap:8px } .seg label { flex:1; margin:0; padding:10px; border:1px solid var(--line); border-radius:8px; color:var(--txt); cursor:pointer; text-align:center; font-size:14px }
+  .seg input { display:none } .seg label:has(input:checked) { border-color:var(--acc); background:#2a2210 }
+  .sw { display:inline-block; width:14px; height:14px; border-radius:3px; vertical-align:-2px; margin-left:6px; border:1px solid #444 }
+  button { width:100%; margin-top:20px; background:var(--acc); color:#111; border:0; border-radius:10px; padding:14px; font-size:17px; font-weight:700; cursor:pointer }
+  #etat { margin-top:14px; min-height:22px; text-align:center }
+  .ok { color:var(--ok) } .bad { color:var(--bad) }
+  [hidden] { display:none !important }
+  canvas { image-rendering:pixelated; width:192px; height:192px; background:#000; border-radius:6px; display:block; margin:8px auto 0 }
+</style>
+</head>
+<body>
+<main>
+  <h1>Personnalisation du panneau LED</h1>
+  <p class="dim small">Les changements arrivent sur le panneau d'ici 5 minutes.</p>
+
+  <div class="card" id="choixId">
+    <label for="pid">ID du panneau (écrit à l'arrière)</label>
+    <input id="pid" inputmode="numeric" placeholder="1">
+    <button id="ouvrir">Continuer</button>
+  </div>
+
+  <form id="f" hidden>
+    <div class="card">
+      <h2>Panneau <span id="titreId"></span></h2>
+      <label>Nom (facultatif)</label><input name="name" placeholder="Cuisine">
+      <label>Affichage (panneaux mis à jour en version 2)</label>
+      <div class="seg">
+        <label><input type="radio" name="mode" value="rows">3 rangées</label>
+        <label><input type="radio" name="mode" value="dashboard">Tableau de bord</label>
+      </div>
+      <p class="dim small" id="aideMode"></p>
+    </div>
+
+    <div class="card" id="carteRangees">
+      <h2>Contenu et couleur des rangées</h2>
+      <div id="rangees"></div>
+    </div>
+
+    <div class="card" id="carteMessage" hidden>
+      <h2>Message du tableau de bord</h2>
+      <p class="dim small">Le tableau de bord montre l'heure, la date, la météo de Bromont et d'Orford, puis ce message et les actualités qui défilent en bas.</p>
+      <label>Message</label><input name="message" maxlength="300" placeholder="Bonne journée !">
+      <label>Couleur du message</label><span id="msgCouleur"></span>
+    </div>
+
+    <div class="card">
+      <h2>Météo</h2>
+      <label>Ville de la météo (rangées « Température » et « Icône météo »)</label>
+      <select name="ville" id="ville"></select>
+    </div>
+
+    <div class="card">
+      <h2>Heures d'ouverture et de fermeture</h2>
+      <p class="dim small">Laisse vide pour un panneau toujours allumé.</p>
+      <div class="grid">
+        <div><label>Ouverture</label><input type="time" name="onhour"></div>
+        <div><label>Fermeture</label><input type="time" name="offhour"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Vitesse de défilement</h2>
+      <label>Délai entre deux pas : <b id="vVal"></b> ms (petit = rapide)</label>
+      <input type="range" name="vitesse" min="5" max="200" step="5">
+    </div>
+
+    <div class="card">
+      <h2>Cadre</h2>
+      <div class="grid">
+        <div><label>Couleur du cadre</label><select name="rgbframe" id="cadreCouleur"></select></div>
+        <div><label>Style</label>
+          <select name="framestate">
+            <option value="1">1 · Fixe</option><option value="2">2 · Point qui tourne</option>
+            <option value="3">3 · Serpent</option><option value="4">4 · Serpent inversé</option>
+            <option value="5">5 · Deux points</option><option value="6">6 · Pointillés qui défilent</option>
+            <option value="7">7 · Scintillement</option><option value="8">8 · Respiration</option>
+            <option value="9">9 · Arc-en-ciel</option><option value="10">10 · Clignotant</option>
+          </select></div>
+      </div>
+      <canvas id="apercu" width="64" height="64"></canvas>
+      <p class="dim small" style="text-align:center">Aperçu des couleurs</p>
+    </div>
+
+    <button type="submit">Enregistrer</button>
+    <div id="etat"></div>
+  </form>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const params = new URLSearchParams(location.search);
+// accepte ?id=2 et l'ancien lien n8n ?id%20du%20panneau%20(écrit%20a%20l'arriere)=2
+let pid = params.get('id') || [...params.entries()].find(([k]) => k.startsWith('id du panneau'))?.[1] || '';
+let meta = null;
+
+const opt = (v, t, sel) => `<option value="${v}" ${sel ? 'selected' : ''}>${t}</option>`;
+const cssRgb = s => 'rgb(' + (String(s).match(/\d+/g) || [0, 0, 0]).slice(0, 3).join(',') + ')';
+
+function selectCouleur(name, valeur, avecOff) {
+  let ent = Object.entries(meta.couleurs);
+  if (avecOff) ent = [['aucun', '0.0.0'], ...ent];
+  if (!ent.some(([, v]) => v === valeur) && valeur) ent.push(['personnalisée', valeur]);
+  return `<select name="${name}">` + ent.map(([n, v]) => opt(v, n.charAt(0).toUpperCase() + n.slice(1), v === valeur)).join('') + '</select>';
+}
+
+async function ouvrir(id) {
+  pid = String(id).trim();
+  if (!pid) return;
+  history.replaceState(null, '', '?id=' + encodeURIComponent(pid));
+  meta = await (await fetch('/api/form/' + encodeURIComponent(pid))).json();
+  const p = meta.panel, f = $('#f');
+  $('#choixId').hidden = true; f.hidden = false; $('#titreId').textContent = pid + (meta.known ? '' : ' (nouveau)');
+  f.name.value = p.name; f.message.value = p.message;
+  f.querySelector(`input[name=mode][value=${p.mode}]`).checked = true;
+  $('#rangees').innerHTML = [1, 2, 3].map(n => `
+    <div class="rangee"><label>Rangée ${n}</label>
+      <div class="grid">
+        <select name="type${n}">${Object.entries(meta.types).map(([k, t]) => opt(k, t, p['type' + n] === k)).join('')}</select>
+        ${selectCouleur('rgbrow' + n, p['rgbrow' + n])}
+      </div>
+      <input name="txt${n}" maxlength="300" placeholder="Votre message" value="${(p['txt' + n] || '').replace(/"/g, '&quot;')}" style="margin-top:8px">
+    </div>`).join('');
+  $('#ville').innerHTML = Object.entries(meta.villes).map(([k, t]) => opt(k, t, meta.ville === k)).join('');
+  $('#cadreCouleur').outerHTML = selectCouleur('rgbframe', p.rgbframe, true).replace('<select', '<select id="cadreCouleur"');
+  $('#msgCouleur').innerHTML = selectCouleur('rgbmsg', p.rgbmsg);
+  f.framestate.value = p.framestate; f.onhour.value = p.onhour; f.offhour.value = p.offhour;
+  f.vitesse.value = p.vitesse;
+  maj();
+}
+
+function maj() {
+  const f = $('#f'), dash = f.mode.value === 'dashboard';
+  $('#carteMessage').hidden = !dash;
+  $('#aideMode').textContent = dash ? 'Heure, date, météo Bromont/Orford, message et actualités. Les anciens panneaux (version 1) gardent leurs 3 rangées.'
+    : 'Chaque rangée montre ce que tu choisis ci-dessous.';
+  for (const n of [1, 2, 3]) f['txt' + n].hidden = f['type' + n].value !== 'message';
+  $('#vVal').textContent = f.vitesse.value;
+  dessiner();
+}
+
+function dessiner() {   // aperçu grossier : bandes de couleur par rangée + cadre
+  const f = $('#f'), c = $('#apercu').getContext('2d');
+  c.fillStyle = '#000'; c.fillRect(0, 0, 64, 64);
+  const cadre = f.rgbframe.value;
+  if (cadre && cadre !== '0.0.0') { c.strokeStyle = cssRgb(cadre); c.lineWidth = 1; c.strokeRect(0.5, 0.5, 63, 63); }
+  c.font = '9px monospace'; c.textBaseline = 'top';
+  const noms = {message: 'MSG', time: '12:34', weather: 'T:-3', weather_icon: '☀', news: 'NEWS', bromont: 'SKI'};
+  [4, 24, 44].forEach((y, i) => {
+    const n = i + 1, t = f['type' + n].value;
+    c.fillStyle = cssRgb(f['rgbrow' + n].value);
+    const txt = t === 'message' ? (f['txt' + n].value || 'MSG').slice(0, 8) : noms[t];
+    c.fillText(txt, 4, y + 4);
+  });
+}
+
+$('#ouvrir').onclick = () => ouvrir($('#pid').value);
+$('#pid').onkeydown = e => { if (e.key === 'Enter') ouvrir($('#pid').value); };
+$('#f').addEventListener('input', maj);
+$('#f').addEventListener('change', maj);
+$('#f').onsubmit = async e => {
+  e.preventDefault();
+  const body = Object.fromEntries(new FormData($('#f')));
+  $('#etat').textContent = 'Enregistrement...'; $('#etat').className = '';
+  const r = await fetch('/api/form/' + encodeURIComponent(pid), { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body) });
+  if (r.ok) { $('#etat').textContent = 'Enregistré ✓ Votre panneau se mettra à jour d\'ici 5 minutes.'; $('#etat').className = 'ok'; meta.known = true; $('#titreId').textContent = pid; }
+  else { $('#etat').textContent = 'Erreur : ' + ((await r.json()).detail || r.status); $('#etat').className = 'bad'; }
+};
+if (pid) ouvrir(pid);
+</script>
+</body>
+</html>

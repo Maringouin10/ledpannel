@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Panneaux LED · admin</title>
+<style>
+  :root { --bg:#0f1115; --card:#181b22; --line:#2a2f3a; --txt:#e8eaf0; --dim:#8b93a5; --acc:#ffb020; --ok:#3ecf6e; --bad:#ef5350 }
+  * { box-sizing:border-box }
+  body { margin:0; font:15px/1.45 system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--txt) }
+  header { padding:18px 24px; border-bottom:1px solid var(--line); display:flex; gap:16px; align-items:baseline; flex-wrap:wrap }
+  h1 { font-size:20px; margin:0 } h2 { font-size:16px; margin:0 0 12px }
+  .dim { color:var(--dim) }
+  main { max-width:1100px; margin:0 auto; padding:20px 24px; display:grid; gap:20px }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px; overflow-x:auto }
+  table { width:100%; border-collapse:collapse }
+  td,th { padding:8px 6px; border-bottom:1px solid var(--line); text-align:left; white-space:nowrap }
+  th { color:var(--dim); font-weight:500; font-size:13px }
+  a { color:var(--acc) }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:6px; background:var(--dim) }
+  .dot.ok { background:var(--ok) } .dot.bad { background:var(--bad) }
+  button { background:var(--acc); color:#111; border:0; border-radius:6px; padding:8px 14px; font-weight:600; cursor:pointer }
+  button.ghost { background:transparent; color:var(--txt); border:1px solid var(--line) }
+  button.small { padding:4px 9px; font-size:13px }
+  .actions { display:flex; gap:10px; margin-top:12px; flex-wrap:wrap; align-items:center }
+  code { background:#0d0f13; padding:1px 5px; border-radius:4px }
+</style>
+</head>
+<body>
+<header><h1>Panneaux LED</h1><span class="dim" id="meteo"></span></header>
+<main>
+  <section class="card">
+    <h2>Panneaux</h2>
+    <table><thead><tr><th>ID</th><th>Nom</th><th>Affichage</th><th>Firmware</th><th>Vu</th><th>IP</th><th>OTA</th><th></th></tr></thead>
+      <tbody id="list"></tbody></table>
+    <p class="dim">Le lien à donner pour personnaliser un panneau : <code>/form.html?id=ID</code>. « Vu » vert : le panneau a lu ses réglages dans les 10 dernières minutes.</p>
+  </section>
+
+  <section class="card">
+    <h2>Mise à jour du firmware (OTA)</h2>
+    <p class="dim" id="fw"></p>
+    <p class="dim">Envoie le <code>ledpanel.ino.bin</code> compilé. La version est lue dans le fichier ; les panneaux 2.x plus anciens s'installent la mise à jour à leur prochaine visite (1 min). Les panneaux d'origine (v0.9) ne savent pas le faire : ils doivent être flashés une fois par USB.</p>
+    <div class="actions"><input type="file" id="fwfile" accept=".bin"><button id="fwsend">Publier</button><button class="ghost" id="fwoff">Retirer</button><span id="fwmsg"></span></div>
+  </section>
+
+  <section class="card">
+    <h2>Importer les panneaux de n8n</h2>
+    <p class="dim">L'export CSV de la table <code>ledpannel</code> (colonnes idpanel, type1-3, txt1-3, rgbrow1-3, vitesse, rgbframe, framestate, onhour, offhour, meteodata). Les panneaux existants sont mis à jour, les autres créés.</p>
+    <div class="actions"><input type="file" id="csv" accept=".csv"><button id="csvsend">Importer</button><span id="csvmsg"></span></div>
+  </section>
+
+  <section class="card"><h2>Sources</h2>
+    <p><b>Bromont :</b> <span id="bromont" class="dim"></span></p>
+    <ol id="news" class="dim"></ol>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+const ago = t => { if (!t) return 'jamais'; const s = Date.now() / 1000 - t; return s < 120 ? Math.round(s) + ' s' : s < 7200 ? Math.round(s / 60) + ' min' : s < 172800 ? Math.round(s / 3600) + ' h' : Math.round(s / 86400) + ' j'; };
+let state = {};
+
+async function load() {
+  state = await (await fetch('/admin/api/state')).json();
+  const ids = Object.keys(state.panels).sort((a, b) => a.localeCompare(b, undefined, {numeric: true}));
+  $('list').innerHTML = ids.map(id => {
+    const p = state.panels[id], s = p.seen || {}, fresh = s.at && Date.now() / 1000 - s.at < 600;
+    return `<tr><td><a href="/form.html?id=${encodeURIComponent(id)}" target="_blank">${esc(id)}</a></td><td>${esc(p.name)}</td>
+      <td>${p.mode === 'dashboard' ? 'Tableau de bord' : '3 rangées'}</td><td>${esc(s.fw || '-')}</td>
+      <td><span class="dot ${s.at ? (fresh ? 'ok' : 'bad') : ''}"></span>${ago(s.at)}</td><td>${esc(s.ip)}</td>
+      <td><input type="checkbox" data-ota="${esc(id)}" ${p.ota ? 'checked' : ''}></td>
+      <td><button class="ghost small" data-del="${esc(id)}">Supprimer</button></td></tr>`;
+  }).join('') || '<tr><td colspan="8" class="dim">Aucun panneau. Importe le CSV de n8n ou ouvre /form.html?id=1.</td></tr>';
+  document.querySelectorAll('[data-ota]').forEach(c => c.onchange = () =>
+    fetch('/admin/api/panel/' + encodeURIComponent(c.dataset.ota), { method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ota: c.checked}) }));
+  document.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
+    if (!confirm('Supprimer le panneau ' + b.dataset.del + ' ? Il ne recevra plus de réglages.')) return;
+    await fetch('/admin/api/panel/' + encodeURIComponent(b.dataset.del), { method: 'DELETE' }); load();
+  });
+  const f = state.firmware;
+  $('fw').textContent = f ? `Publié : version ${f.version} (${Math.round(f.size / 1024)} Ko, ${new Date(f.at * 1000).toLocaleString('fr-CA')})` : 'Aucun firmware publié.';
+  const w = state.weather || {};
+  $('meteo').textContent = ['bromont', 'orford'].map(n => w[n] ? `${n[0].toUpperCase() + n.slice(1)} ${w[n].t}°C ${w[n].h}%` : '').join(' · ');
+  $('bromont').textContent = state.bromont;
+  $('news').innerHTML = (state.news || []).map(n => `<li>${esc(n)}</li>`).join('');
+}
+
+async function envoyer(url, input, msg, ok) {
+  const f = $(input).files[0]; if (!f) return;
+  const fd = new FormData(); fd.append('file', f);
+  const r = await fetch(url, { method: 'POST', body: fd });
+  const j = await r.json();
+  $(msg).textContent = r.ok ? ok(j) : (j.detail || 'Erreur');
+  load();
+}
+$('fwsend').onclick = () => envoyer('/admin/api/firmware', 'fwfile', 'fwmsg', j => 'Version ' + j.version + ' publiée.');
+$('csvsend').onclick = () => envoyer('/admin/api/import', 'csv', 'csvmsg', j => j.importes.length + ' panneaux importés : ' + j.importes.join(', '));
+$('fwoff').onclick = async () => { await fetch('/admin/api/firmware', { method: 'DELETE' }); load(); };
+load(); setInterval(load, 20000);
+</script>
+</body>
+</html>
