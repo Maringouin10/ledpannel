@@ -50,6 +50,21 @@
       <p class="dim small" id="aideMode"></p>
     </div>
 
+    <div class="card">
+      <h2>Ce que le panneau affiche</h2>
+      <ol id="direct" class="small"></ol>
+      <p class="dim small" id="directEtat"></p>
+    </div>
+
+    <div class="card">
+      <h2>Alerte instantanée</h2>
+      <p class="dim small">Un message plein écran, affiché 5 secondes sur le panneau dès maintenant (une seule fois).</p>
+      <input id="alerteTexte" maxlength="80" placeholder="Le souper est prêt !">
+      <div class="grid" style="margin-top:8px"><span id="alerteCouleur"></span>
+        <button type="button" id="alerteEnvoyer" style="margin:0;padding:10px;font-size:15px">Envoyer l'alerte</button></div>
+      <div id="alerteEtat" class="small" style="margin-top:8px"></div>
+    </div>
+
     <div class="card" id="carteRangees">
       <h2>Contenu et couleur des rangées</h2>
       <div id="rangees"></div>
@@ -74,6 +89,18 @@
       <div class="grid">
         <div><label>Ouverture</label><input type="time" name="onhour"></div>
         <div><label>Fermeture</label><input type="time" name="offhour"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Luminosité (panneaux version 2)</h2>
+      <label>Le jour : <b id="lVal"></b></label>
+      <input type="range" name="brightness" min="10" max="255" step="5">
+      <label>La nuit (vide : comme le jour)</label>
+      <input type="number" name="brightness_nuit" min="0" max="255" placeholder="ex. 30">
+      <div class="grid">
+        <div><label>Nuit à partir de</label><input type="time" name="nuit_debut"></div>
+        <div><label>Jusqu'à</label><input type="time" name="nuit_fin"></div>
       </div>
     </div>
 
@@ -143,7 +170,11 @@ async function ouvrir(id) {
   $('#msgCouleur').innerHTML = selectCouleur('rgbmsg', p.rgbmsg);
   f.framestate.value = p.framestate; f.onhour.value = p.onhour; f.offhour.value = p.offhour;
   f.vitesse.value = p.vitesse;
+  f.brightness.value = p.brightness; f.brightness_nuit.value = p.brightness_nuit;
+  f.nuit_debut.value = p.nuit_debut; f.nuit_fin.value = p.nuit_fin;
+  $('#alerteCouleur').innerHTML = selectCouleur('_alerte', '255.0.0').replace('name="_alerte"', 'id="alerteSel"');
   maj();
+  direct();
 }
 
 function maj() {
@@ -151,8 +182,13 @@ function maj() {
   $('#carteMessage').hidden = !dash;
   $('#aideMode').textContent = dash ? 'Heure, date, météo Bromont/Orford, message et actualités. Les anciens panneaux (version 1) gardent leurs 3 rangées.'
     : 'Chaque rangée montre ce que tu choisis ci-dessous.';
-  for (const n of [1, 2, 3]) f['txt' + n].hidden = f['type' + n].value !== 'message';
+  for (const n of [1, 2, 3]) {
+    const t = f['type' + n].value;
+    f['txt' + n].hidden = !['message', 'countdown'].includes(t);
+    f['txt' + n].placeholder = t === 'countdown' ? 'AAAA-MM-JJ Texte  (ex. 2026-12-25 Noël)' : 'Votre message';
+  }
   $('#vVal').textContent = f.vitesse.value;
+  $('#lVal').textContent = Math.round(f.brightness.value / 255 * 100) + ' %';
   dessiner();
 }
 
@@ -162,7 +198,8 @@ function dessiner() {   // aperçu grossier : bandes de couleur par rangée + ca
   const cadre = f.rgbframe.value;
   if (cadre && cadre !== '0.0.0') { c.strokeStyle = cssRgb(cadre); c.lineWidth = 1; c.strokeRect(0.5, 0.5, 63, 63); }
   c.font = '9px monospace'; c.textBaseline = 'top';
-  const noms = {message: 'MSG', time: '12:34', weather: 'T:-3', weather_icon: '☀', news: 'NEWS', bromont: 'SKI'};
+  const noms = {message: 'MSG', time: '12:34', date: 'sam 12', weather: 'T:-3', weather_full: '-3 ress', weather_icon: '☀',
+    forecast: 'Demain', sun: 'Lever', countdown: 'J-13', news: 'NEWS', bromont: 'SKI', dicton: 'Dicton'};
   [4, 24, 44].forEach((y, i) => {
     const n = i + 1, t = f['type' + n].value;
     c.fillStyle = cssRgb(f['rgbrow' + n].value);
@@ -170,6 +207,23 @@ function dessiner() {   // aperçu grossier : bandes de couleur par rangée + ca
     c.fillText(txt, 4, y + 4);
   });
 }
+
+async function direct() {   // le texte réel des rangées, calculé par le serveur
+  const a = await (await fetch('/api/form/' + encodeURIComponent(pid) + '/apercu')).json();
+  const esc = t => String(t).replace(/</g, '&lt;');
+  $('#direct').innerHTML = a.mode === 'dashboard'
+    ? '<li>Tableau de bord : heure, date, météo Bromont/Orford, message et actualités</li>'
+    : a.rows.map(r => `<li>${r === 'autodate' ? 'Heure (HH:MM)' : /\.jpg$/.test(r) ? 'Icône météo : ' + esc(r.split('/').pop().replace('.jpg', '')) : esc(r)}</li>`).join('');
+  $('#directEtat').textContent = (a.power ? 'Allumé' : 'Éteint (hors des heures d\'ouverture)') + ' · luminosité ' + Math.round(a.brightness / 255 * 100) + ' %';
+}
+
+$('#alerteEnvoyer').onclick = async () => {
+  const texte = $('#alerteTexte').value.trim();
+  if (!texte) return;
+  const r = await fetch('/api/form/' + encodeURIComponent(pid) + '/alerte', { method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({texte, couleur: $('#alerteSel').value}) });
+  $('#alerteEtat').innerHTML = r.ok ? '<span class="ok">Envoyée ✓</span>' : '<span class="bad">Erreur</span>';
+};
 
 $('#ouvrir').onclick = () => ouvrir($('#pid').value);
 $('#pid').onkeydown = e => { if (e.key === 'Enter') ouvrir($('#pid').value); };
@@ -180,7 +234,7 @@ $('#f').onsubmit = async e => {
   const body = Object.fromEntries(new FormData($('#f')));
   $('#etat').textContent = 'Enregistrement...'; $('#etat').className = '';
   const r = await fetch('/api/form/' + encodeURIComponent(pid), { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body) });
-  if (r.ok) { $('#etat').textContent = 'Enregistré ✓ Le panneau se met à jour en quelques secondes.'; $('#etat').className = 'ok'; meta.known = true; $('#titreId').textContent = pid; }
+  if (r.ok) { $('#etat').textContent = 'Enregistré ✓ Le panneau se met à jour en quelques secondes.'; $('#etat').className = 'ok'; meta.known = true; $('#titreId').textContent = pid; direct(); }
   else { $('#etat').textContent = 'Erreur : ' + ((await r.json()).detail || r.status); $('#etat').className = 'bad'; }
 };
 if (pid) ouvrir(pid);

@@ -29,10 +29,11 @@ from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
-from .icones import ICONES, icone_jpeg
+from .icones import ICONES, alerte_jpeg, icone_jpeg
 
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 FW_DIR = DATA / "firmware"
+ALERT_DIR = DATA / "alertes"
 PANELS_FILE = DATA / "panels.json"
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
 PUBLIC_URL = os.environ.get("PUBLIC_URL", "http://ledpanel.duckdns.org").rstrip("/")
@@ -63,11 +64,33 @@ COULEURS = {
     "rose": "255.192.203", "rouge vif": "255.0.0", "jaune": "255.255.0",
 }
 TYPES = {
-    "message": "Message personnalisé", "time": "Heure", "weather": "Température",
-    "weather_icon": "Icône météo", "news": "Actualités", "bromont": "Conditions de ski à Bromont",
+    "message": "Message personnalisé", "time": "Heure", "date": "Date (samedi 12 décembre)",
+    "weather": "Température", "weather_full": "Météo détaillée (ressenti, vent)",
+    "weather_icon": "Icône météo", "forecast": "Prévisions de demain", "sun": "Lever et coucher du soleil",
+    "countdown": "Compte à rebours", "news": "Actualités", "bromont": "Conditions de ski à Bromont",
+    "dicton": "Dicton du jour",
 }
+JOURS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
+MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre",
+        "octobre", "novembre", "décembre"]
+DICTONS = [
+    "Petit train va loin.", "Qui va à la chasse perd sa place.", "Après la pluie, le beau temps.",
+    "Il ne faut pas vendre la peau de l'ours avant de l'avoir tué.", "Tout vient à point à qui sait attendre.",
+    "L'habit ne fait pas le moine.", "Qui sème le vent récolte la tempête.", "Mieux vaut tard que jamais.",
+    "Pierre qui roule n'amasse pas mousse.", "Les petits ruisseaux font les grandes rivières.",
+    "À cheval donné, on ne regarde pas la bride.", "Chose promise, chose due.",
+    "Il faut battre le fer pendant qu'il est chaud.", "Qui ne risque rien n'a rien.",
+    "Rien ne sert de courir, il faut partir à point.", "La nuit porte conseil.",
+    "Un tiens vaut mieux que deux tu l'auras.", "Paris ne s'est pas fait en un jour.",
+    "L'union fait la force.", "Quand le chat n'est pas là, les souris dansent.",
+    "C'est en forgeant qu'on devient forgeron.", "Aide-toi, le ciel t'aidera.",
+    "Il n'y a pas de fumée sans feu.", "Qui dort dîne.", "Les bons comptes font les bons amis.",
+    "Mieux vaut prévenir que guérir.", "Chaque chose en son temps.", "Vouloir, c'est pouvoir.",
+    "À Noël au balcon, à Pâques au tison.", "Neige de décembre, blé abondant.",
+]
 
 FW_DIR.mkdir(parents=True, exist_ok=True)
+ALERT_DIR.mkdir(parents=True, exist_ok=True)
 app = FastAPI(title="LedPanel", docs_url=None, redoc_url=None)
 security = HTTPBasic()
 lock = asyncio.Lock()
@@ -108,7 +131,9 @@ DEFAULT_PANEL = {
     "mode": "rows",             # rows : les 3 rangées ; dashboard : heure, météo Bromont/Orford, actualités
     "message": "",              # message du bandeau en mode tableau de bord
     "rgbmsg": "255.200.0",      # sa couleur
-    "brightness": 150,
+    "brightness": 150,          # luminosité de jour (0-255)
+    "brightness_nuit": "",      # luminosité la nuit ; vide : pareil que le jour
+    "nuit_debut": "22:00", "nuit_fin": "07:00",
     "ota": True,
     "notif": "",
 }
@@ -156,13 +181,20 @@ async def weather(latlon: str) -> dict | None:
     async def fetch():
         lat, lon = [s.strip() for s in latlon.split(",")]
         url = (f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}"
-               "&current=temperature_2m,relative_humidity_2m,weather_code,is_day&timezone=America%2FToronto")
+               "&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day,wind_speed_10m"
+               "&daily=temperature_2m_max,temperature_2m_min,weather_code,sunrise,sunset,precipitation_probability_max"
+               "&forecast_days=2&timezone=America%2FToronto")
         async with httpx.AsyncClient(timeout=8) as c:
             r = await c.get(url)
             r.raise_for_status()
-        cur = r.json()["current"]
+        j = r.json()
+        cur, day = j["current"], j["daily"]
         return {"t": round(cur["temperature_2m"], 1), "h": cur["relative_humidity_2m"],
-                "c": cur["weather_code"], "d": cur["is_day"]}
+                "c": cur["weather_code"], "d": cur["is_day"],
+                "r": round(cur["apparent_temperature"]), "v": round(cur["wind_speed_10m"]),
+                "lever": day["sunrise"][0][-5:], "coucher": day["sunset"][0][-5:],
+                "demain": {"max": round(day["temperature_2m_max"][1]), "min": round(day["temperature_2m_min"][1]),
+                           "c": day["weather_code"][1], "p": day["precipitation_probability_max"][1]}}
     return await cached("meteo " + latlon, 600, fetch)
 
 
@@ -205,6 +237,13 @@ async def bromont() -> str:
     return await cached("bromont", 1800, fetch) or "Données Bromont non disponibles"
 
 
+WMO_FR = {0: "Ciel clair", 1: "Dégagé", 2: "Éclaircies", 3: "Couvert", 45: "Brouillard", 48: "Brouillard",
+          51: "Bruine", 53: "Bruine", 55: "Bruine", 56: "Verglas", 57: "Verglas", 61: "Pluie", 63: "Pluie",
+          65: "Forte pluie", 66: "Verglas", 67: "Verglas", 71: "Neige", 73: "Neige", 75: "Forte neige",
+          77: "Neige", 80: "Averses", 81: "Averses", 82: "Averses", 85: "Neige", 86: "Neige",
+          95: "Orage", 96: "Orage", 99: "Orage"}
+
+
 def icone_de(code: int | None) -> str:
     """Les six noms d'icônes de l'ancien flux n8n."""
     if code is None:
@@ -234,6 +273,26 @@ def entier(v, defaut: int, lo: int, hi: int) -> int:
         return max(lo, min(hi, int(float(v))))
     except (TypeError, ValueError):
         return defaut
+
+
+def dans_plage(debut: str, fin: str) -> bool | None:
+    """Vrai si l'heure actuelle est dans [debut, fin) (la plage peut passer minuit) ; None si heures invalides."""
+    def minutes(s):
+        m = re.match(r"^\s*(\d{1,2})[:hH](\d{2})", s or "")
+        return int(m[1]) * 60 + int(m[2]) if m else None
+    a, b = minutes(debut), minutes(fin)
+    if a is None or b is None or a == b:
+        return None
+    n = datetime.now(TZ)
+    now = n.hour * 60 + n.minute
+    return a <= now < b if a < b else now >= a or now < b
+
+
+def luminosite(p: dict) -> int:
+    jour = entier(p["brightness"], 150, 0, 255)
+    if str(p.get("brightness_nuit", "")).strip() == "":
+        return jour
+    return entier(p["brightness_nuit"], jour, 0, 255) if dans_plage(p["nuit_debut"], p["nuit_fin"]) else jour
 
 
 def allume_maintenant(on: str, off: str) -> bool:
@@ -267,6 +326,23 @@ async def legacy_json(p: dict, ascii_only: bool) -> dict:
             return f"{PUBLIC_URL}/{icone_de(w['c'] if w else None)}.jpg"
         if t == "bromont":
             return await bromont()
+        now = datetime.now(TZ)
+        if t == "date":
+            return f"{JOURS[now.weekday()]} {now.day} {MOIS[now.month - 1]}"
+        if t == "weather_full":
+            return f"{round(w['t'])}°C ressenti {w['r']}° vent {w['v']} km/h {WMO_FR.get(w['c'], '')}" if w else "Météo indisponible"
+        if t == "forecast":
+            if not w:
+                return "Prévisions indisponibles"
+            d = w["demain"]
+            pluie = f" {d['p']}% précip." if d.get("p") else ""
+            return f"Demain {d['min']}°/{d['max']}° {WMO_FR.get(d['c'], '')}{pluie}"
+        if t == "sun":
+            return f"Lever {w['lever']} Coucher {w['coucher']}" if w else ""
+        if t == "dicton":
+            return DICTONS[now.timetuple().tm_yday % len(DICTONS)]
+        if t == "countdown":
+            return compte_a_rebours(p[f"txt{n}"] or "", now)
         return p[f"txt{n}"] or ""
 
     rows = {}
@@ -287,10 +363,31 @@ async def legacy_json(p: dict, ascii_only: bool) -> dict:
     }
 
 
+def compte_a_rebours(txt: str, now: datetime) -> str:
+    """« 2026-12-25 Noël » -> « Noël dans 13 j » ; sans date valide, le texte tel quel."""
+    m = re.match(r"\s*(\d{4})-(\d{1,2})-(\d{1,2})(?:\s+(\d{1,2}):(\d{2}))?\s*(.*)", txt)
+    if not m:
+        return txt or "Date ? (AAAA-MM-JJ Texte)"
+    try:
+        cible = datetime(int(m[1]), int(m[2]), int(m[3]), int(m[4] or 0), int(m[5] or 0), tzinfo=TZ)
+    except ValueError:
+        return "Date invalide"
+    nom = m[6] or "Jour J"
+    reste = cible - now
+    if reste.total_seconds() <= 0:
+        return f"{nom} : c'est le jour !" if reste.days > -1 else nom
+    if reste.days >= 1:
+        return f"{nom} dans {reste.days + (1 if reste.seconds else 0)} j"
+    h, mn = divmod(reste.seconds // 60, 60)
+    return f"{nom} dans {h} h {mn:02d}" if h else f"{nom} dans {mn} min"
+
+
 def note_visit(pid: str, request: Request, fw: str) -> None:
     store["panels"].setdefault(pid, {})["seen"] = {
         "at": int(time.time()), "ip": request.client.host if request.client else "",
-        "fw": fw or "ancien", "mac": request.headers.get("x-mac", "")}
+        "fw": fw or "ancien", "mac": request.headers.get("x-mac", ""),
+        "rssi": request.headers.get("x-rssi", ""), "uptime": request.headers.get("x-uptime", ""),
+        "heap": request.headers.get("x-heap", "")}
 
 
 def take_notif(pid: str) -> None:
@@ -321,7 +418,7 @@ async def panel_v2(pid: str, request: Request):
     if p["ota"] and f and version_tuple(f["version"]) > version_tuple(fw or "0"):
         ota = {"version": f["version"], "url": f"{PUBLIC_URL}/firmware/{f['file']}", "md5": f["md5"]}
     return {
-        "id": pid, "rev": revision(pid), "name": p["name"], "mode": p["mode"], "brightness": p["brightness"],
+        "id": pid, "rev": revision(pid), "name": p["name"], "mode": p["mode"], "brightness": luminosite(p),
         "power": legacy["power"], "interval": 60,
         "message": p["message"] or p["txt1"], "message_color": list(rgb(p["rgbmsg"]).values()),
         "weather": {k: await weather(v) for k, v in DASHBOARD.items()},
@@ -338,6 +435,41 @@ async def panel_attente(pid: str, rev: int = -1):
         except asyncio.TimeoutError:
             pass
     return {"rev": revision(pid)}
+
+
+# ------------------------------------------------------------------ alertes : une image plein écran, affichée 5 s
+
+async def envoyer_alerte(pids: list[str], texte: str, couleur) -> str:
+    for f in ALERT_DIR.glob("*.jpg"):  # les vieilles alertes (plus d'un jour)
+        if time.time() - f.stat().st_mtime > 86400:
+            f.unlink(missing_ok=True)
+    nom = secrets.token_hex(6)
+    c = rgb(couleur or "255.60.40")
+    (ALERT_DIR / f"{nom}.jpg").write_bytes(alerte_jpeg(texte.strip()[:80], (c["r"], c["g"], c["b"])))
+    url = f"{PUBLIC_URL}/alerte/{nom}.jpg"
+    async with lock:
+        for pid in pids:
+            store["panels"].setdefault(pid, {})["notif"] = url
+        save_store()
+    for pid in pids:
+        await signaler(pid)
+    return url
+
+
+@app.post("/api/form/{pid}/alerte")
+async def form_alerte(pid: str, request: Request):
+    body = await request.json()
+    if not str(body.get("texte", "")).strip():
+        raise HTTPException(400, "Texte vide")
+    return {"url": await envoyer_alerte([pid], body["texte"], body.get("couleur"))}
+
+
+@app.get("/alerte/{nom}.jpg")
+async def alerte_image(nom: str):
+    path = ALERT_DIR / f"{Path(nom).name}.jpg"
+    if not path.exists():
+        raise HTTPException(404)
+    return FileResponse(path, media_type="image/jpeg")
 
 
 @app.get("/firmware/{name}")
@@ -375,6 +507,15 @@ async def form_get(pid: str):
             "couleurs": COULEURS, "types": TYPES}
 
 
+@app.get("/api/form/{pid}/apercu")
+async def form_apercu(pid: str):
+    """Ce que le panneau affiche en ce moment (texte des rangées)."""
+    p = panel_conf(pid)
+    j = await legacy_json(p, ascii_only=False)
+    return {"mode": p["mode"], "power": j["power"], "brightness": luminosite(p),
+            "rows": [j[f"row{n}"]["message"] for n in (1, 2, 3)]}
+
+
 @app.post("/api/form/{pid}")
 async def form_post(pid: str, request: Request):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,16}", pid):
@@ -401,6 +542,13 @@ async def form_post(pid: str, request: Request):
         out["meteodata"] = VILLES[body["ville"]][1]
     if "mode" in body:
         out["mode"] = "dashboard" if body["mode"] == "dashboard" else "rows"
+    for k in ("brightness", "brightness_nuit"):
+        if k in body:
+            v = str(body[k]).strip()
+            out[k] = "" if (k == "brightness_nuit" and v == "") else entier(v, 150, 0, 255)
+    for k in ("nuit_debut", "nuit_fin"):
+        if k in body and re.fullmatch(r"\d{1,2}:\d{2}", str(body[k]).strip()):
+            out[k] = str(body[k]).strip()
     for k, n in (("message", 300), ("name", 40)):
         if k in body:
             out[k] = str(body[k])[:n]
@@ -475,6 +623,17 @@ def importer_csv(text: str) -> list[str]:
         store["panels"].setdefault(pid, {}).update(vals)
         lus.append(pid)
     return lus
+
+
+@app.post("/admin/api/alerte")
+async def admin_alerte(request: Request, _=Depends(admin)):
+    """La même alerte sur tous les panneaux."""
+    body = await request.json()
+    if not str(body.get("texte", "")).strip():
+        raise HTTPException(400, "Texte vide")
+    pids = list(store["panels"])
+    await envoyer_alerte(pids, body["texte"], body.get("couleur"))
+    return {"panneaux": pids}
 
 
 @app.post("/admin/api/import")

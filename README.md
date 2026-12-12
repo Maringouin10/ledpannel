@@ -13,7 +13,7 @@ Maintenant, le conteneur calcule le JSON à chaque demande d'un panneau.
 | `/<id>.json` | panneaux d'origine (v0.9) | le même JSON qu'avant : `row1..3`, `frame`, `scroll_speed`, `power`… |
 | `/api/v2/panel/<id>` | panneaux 2.x | le même contenu, plus la météo de Bromont et d'Orford, les actualités et la mise à jour OTA |
 | `/<icone>.jpg` | panneaux | icônes météo 62×20 : `soleil`, `nuageu`, `neige`, `pluiefaible`, `pluieforte`, `orage` |
-| `/admin` | toi (mot de passe) | état des panneaux, publication du firmware OTA, import du CSV de n8n |
+| `/admin` | toi (mot de passe) | état des panneaux (version, signal Wi-Fi, durée de marche), alerte à tous, firmware OTA, import du CSV de n8n |
 
 Les anciens liens n8n (`/form.html?id%20du%20panneau%20(écrit%20a%20l'arriere)=2`) marchent toujours.
 
@@ -21,14 +21,33 @@ Les anciens liens n8n (`/form.html?id%20du%20panneau%20(écrit%20a%20l'arriere)=
 
 Le formulaire propose, pour chacune des 3 rangées :
 
-- **Message personnalisé** : le texte saisi.
-- **Heure** : `autodate`, que le panneau remplace par l'heure.
-- **Température** : `T:-3`, dans la ville choisie (Montréal, Sherbrooke, Saint-Jean-sur-Richelieu, Bromont, Orford, Granby).
-- **Icône météo** : l'URL de l'icône qui correspond au temps actuel.
-- **Actualités** : les 5 premières manchettes de Radio-Canada.
-- **Conditions de ski à Bromont** : `Village: 17% Lac: 0% Épinettes: 0% surface: Granuleuse epaisseur: 2cm`, lu directement sur bromontmontagne.com (plus besoin de Gemini).
+| Choix | Ce que le panneau affiche |
+|---|---|
+| Message personnalisé | le texte saisi |
+| Heure | `autodate`, que le panneau remplace par l'heure |
+| Date | `samedi 12 décembre` |
+| Température | `T:-3`, dans la ville choisie (Montréal, Sherbrooke, Saint-Jean-sur-Richelieu, Bromont, Orford, Granby) |
+| Météo détaillée | `-3°C ressenti -8° vent 20 km/h Neige` |
+| Icône météo | l'URL de l'icône du temps actuel |
+| Prévisions de demain | `Demain -10°/-2° Neige 80% précip.` |
+| Lever et coucher du soleil | `Lever 07:20 Coucher 16:07` |
+| Compte à rebours | à partir de `2026-12-25 Noël` dans le champ texte : `Noël dans 13 j`, puis `dans 5 h 12`, puis `c'est le jour !` |
+| Actualités | les 5 premières manchettes de Radio-Canada |
+| Conditions de ski à Bromont | `Village: 17% Lac: 0% Épinettes: 0% surface: Granuleuse epaisseur: 2cm`, lu directement sur bromontmontagne.com |
+| Dicton du jour | un dicton différent chaque jour |
 
-Le formulaire règle aussi la couleur de chaque rangée, la vitesse de défilement, le cadre (couleur et style 1 à 10) et les heures d'ouverture et de fermeture. En dehors de ces heures, le panneau est éteint.
+Le formulaire règle aussi :
+- la couleur de chaque rangée, la vitesse de défilement et le cadre (couleur et style 1 à 10) ;
+- les heures d'ouverture et de fermeture : en dehors, le panneau est éteint ;
+- la luminosité de jour et de nuit, avec les heures de la nuit (panneaux 2.x).
+
+Il montre aussi **ce que le panneau affiche en ce moment** : le vrai texte de chaque rangée, et si le panneau est allumé.
+
+### Alertes instantanées
+
+Dans le formulaire, ou dans `/admin` pour tous les panneaux d'un coup, tu tapes un texte court et tu choisis une couleur. Le serveur en fait une image plein écran 64×64 (texte le plus grand possible, accents compris), que le panneau affiche 5 secondes, une seule fois.
+
+Les panneaux 2.x la montrent tout de suite, les panneaux d'origine dans les 10 s. Ça passe par le champ `notif` du JSON, que les panneaux d'origine comprennent déjà.
 
 Sources de données, sans clé d'API : la météo vient d'[Open-Meteo](https://open-meteo.com), les actualités du flux RSS de Radio-Canada. Les réponses sont gardées en cache 10 à 30 minutes.
 

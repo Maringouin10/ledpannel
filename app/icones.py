@@ -58,3 +58,39 @@ def icone_jpeg(nom: str) -> bytes:
     buf = io.BytesIO()
     img.save(buf, "JPEG", quality=95, subsampling=0)  # baseline : TJpg_Decoder ne lit pas le progressif
     return buf.getvalue()
+
+
+def alerte_jpeg(texte: str, couleur=(255, 60, 40)) -> bytes:
+    """Une alerte plein écran 64x64 : cadre de couleur et texte le plus grand possible, sur plusieurs lignes."""
+    from PIL import ImageFont
+    img = Image.new("RGB", (64, 64), (0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.fontmode = "1"   # pas d'anticrénelage : des pixels nets sur le panneau
+    d.rectangle((0, 0, 63, 63), outline=couleur, width=2)
+    mots = texte.split() or [""]
+    for taille in range(22, 7, -1):
+        try:
+            font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", taille)
+        except OSError:  # hors du conteneur
+            font = ImageFont.load_default(size=taille)
+        lignes, cur = [], ""
+        for m in mots:
+            essai = (cur + " " + m).strip()
+            if d.textlength(essai, font=font) <= 54:
+                cur = essai
+            else:
+                if cur:
+                    lignes.append(cur)
+                cur = m
+        lignes.append(cur)
+        haut = taille + 1
+        if len(lignes) * haut <= 58 and all(d.textlength(l, font=font) <= 54 for l in lignes):
+            break
+    y = (64 - len(lignes) * haut) // 2
+    for l in lignes:
+        w = d.textlength(l, font=font)
+        d.text(((64 - w) / 2, y), l, font=font, fill=couleur)
+        y += haut
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=95, subsampling=0)
+    return buf.getvalue()

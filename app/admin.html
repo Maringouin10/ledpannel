@@ -31,9 +31,16 @@
 <main>
   <section class="card">
     <h2>Panneaux</h2>
-    <table><thead><tr><th>ID</th><th>Nom</th><th>Affichage</th><th>Firmware</th><th>Vu</th><th>IP</th><th>OTA</th><th></th></tr></thead>
+    <table><thead><tr><th>ID</th><th>Nom</th><th>Affichage</th><th>Firmware</th><th>Vu</th><th>Signal</th><th>En marche</th><th>IP</th><th>OTA</th><th></th></tr></thead>
       <tbody id="list"></tbody></table>
     <p class="dim">Le lien à donner pour personnaliser un panneau : <code>/form.html?id=ID</code>. « Vu » vert : le panneau a lu ses réglages dans les 10 dernières minutes.</p>
+  </section>
+
+  <section class="card">
+    <h2>Alerte à tous les panneaux</h2>
+    <p class="dim">Un message plein écran, affiché 5 secondes sur chaque panneau, tout de suite (en 10 s pour les panneaux d'origine).</p>
+    <div class="actions"><input id="alerte" maxlength="80" placeholder="Fermeture à 17 h aujourd'hui" style="flex:1;min-width:220px;padding:8px;background:#0d0f13;color:var(--txt);border:1px solid var(--line);border-radius:6px">
+      <input type="color" id="alerteCouleur" value="#ff3c28"><button id="alerteSend">Envoyer à tous</button><span id="alertemsg"></span></div>
   </section>
 
   <section class="card">
@@ -59,6 +66,9 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
 const ago = t => { if (!t) return 'jamais'; const s = Date.now() / 1000 - t; return s < 120 ? Math.round(s) + ' s' : s < 7200 ? Math.round(s / 60) + ' min' : s < 172800 ? Math.round(s / 3600) + ' h' : Math.round(s / 86400) + ' j'; };
 let state = {};
+// qualité du Wi-Fi d'après le RSSI envoyé par les panneaux 2.0.4+
+const signal = r => { if (!r) return '-'; const v = +r; const q = v > -60 ? 'excellent' : v > -70 ? 'bon' : v > -80 ? 'faible' : 'très faible'; return `${q} (${v} dBm)`; };
+const duree = s => { if (!s) return '-'; s = +s; return s < 3600 ? Math.round(s / 60) + ' min' : s < 172800 ? Math.round(s / 3600) + ' h' : Math.round(s / 86400) + ' j'; };
 
 async function load() {
   state = await (await fetch('/admin/api/state')).json();
@@ -67,10 +77,11 @@ async function load() {
     const p = state.panels[id], s = p.seen || {}, fresh = s.at && Date.now() / 1000 - s.at < 600;
     return `<tr><td><a href="/form.html?id=${encodeURIComponent(id)}" target="_blank">${esc(id)}</a></td><td>${esc(p.name)}</td>
       <td>${p.mode === 'dashboard' ? 'Tableau de bord' : '3 rangées'}</td><td>${esc(s.fw || '-')}</td>
-      <td><span class="dot ${s.at ? (fresh ? 'ok' : 'bad') : ''}"></span>${ago(s.at)}</td><td>${esc(s.ip)}</td>
+      <td><span class="dot ${s.at ? (fresh ? 'ok' : 'bad') : ''}"></span>${ago(s.at)}</td>
+      <td>${signal(s.rssi)}</td><td>${duree(s.uptime)}</td><td>${esc(s.ip)}</td>
       <td><input type="checkbox" data-ota="${esc(id)}" ${p.ota ? 'checked' : ''}></td>
       <td><button class="ghost small" data-del="${esc(id)}">Supprimer</button></td></tr>`;
-  }).join('') || '<tr><td colspan="8" class="dim">Aucun panneau. Importe le CSV de n8n ou ouvre /form.html?id=1.</td></tr>';
+  }).join('') || '<tr><td colspan="10" class="dim">Aucun panneau. Importe le CSV de n8n ou ouvre /form.html?id=1.</td></tr>';
   document.querySelectorAll('[data-ota]').forEach(c => c.onchange = () =>
     fetch('/admin/api/panel/' + encodeURIComponent(c.dataset.ota), { method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ota: c.checked}) }));
   document.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
@@ -95,6 +106,13 @@ async function envoyer(url, input, msg, ok) {
 }
 $('fwsend').onclick = () => envoyer('/admin/api/firmware', 'fwfile', 'fwmsg', j => 'Version ' + j.version + ' publiée.');
 $('csvsend').onclick = () => envoyer('/admin/api/import', 'csv', 'csvmsg', j => j.importes.length + ' panneaux importés : ' + j.importes.join(', '));
+$('alerteSend').onclick = async () => {
+  const texte = $('alerte').value.trim(); if (!texte) return;
+  const h = $('alerteCouleur').value, couleur = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)).join('.');
+  const r = await fetch('/admin/api/alerte', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({texte, couleur}) });
+  const j = await r.json();
+  $('alertemsg').textContent = r.ok ? 'Envoyée à ' + j.panneaux.length + ' panneaux' : (j.detail || 'Erreur');
+};
 $('fwoff').onclick = async () => { await fetch('/admin/api/firmware', { method: 'DELETE' }); load(); };
 load(); setInterval(load, 20000);
 </script>

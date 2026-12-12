@@ -5,7 +5,7 @@
 // - mise à jour OTA tirée du serveur, avec retour automatique à l'ancien firmware s'il ne démarre pas bien
 // - l'ID du panneau et l'adresse du serveur sont dans la NVS (réglables dans le portail Wi-Fi « LedPanel »),
 //   donc le même binaire sert à tous les panneaux
-#define FW_VERSION "2.0.3"
+#define FW_VERSION "2.0.4"
 
 #include <ESP32-HUB75-MatrixPanel-I2S-DMA.h>
 #include <WiFi.h>
@@ -159,6 +159,9 @@ struct Requete {
       http.collectHeaders(entetes, 1);
       http.addHeader("X-FW-Version", FW_VERSION);
       http.addHeader("X-MAC", WiFi.macAddress());
+      http.addHeader("X-RSSI", String(WiFi.RSSI()));          // état du panneau, affiché dans /admin
+      http.addHeader("X-Uptime", String(millis() / 1000));
+      http.addHeader("X-Heap", String(ESP.getFreeHeap()));
       int code = http.GET();
       urlFinale = url;
       if (code != 301 && code != 302 && code != 307 && code != 308) return code;
