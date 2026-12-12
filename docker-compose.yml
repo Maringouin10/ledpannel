@@ -4,7 +4,7 @@ services:
     container_name: ledpanel
     restart: unless-stopped
     ports:
-      - "8080:8080"      # derrière ton proxy (openresty) : ledpanel.duckdns.org -> ce port, en HTTP
+      - "8006:8080"      # derrière ton proxy (openresty) : ledpanel.duckdns.org -> ce port 8006, en HTTP
     environment:
       ADMIN_PASSWORD: "change-moi"
       PUBLIC_URL: "http://ledpanel.duckdns.org"

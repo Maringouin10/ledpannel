@@ -41,7 +41,7 @@ nano docker-compose.yml        # change ADMIN_PASSWORD
 docker compose up -d --build
 ```
 
-Dans le proxy (openresty / Nginx Proxy Manager), fais pointer `ledpanel.duckdns.org` vers le port `8080` de cette machine.
+Dans le proxy (openresty / Nginx Proxy Manager), fais pointer `ledpanel.duckdns.org` vers le port `8006` de cette machine.
 
 **Ne force pas le HTTPS** sur ce domaine. Les panneaux lisent `http://ledpanel.duckdns.org/` en HTTP simple : une redirection vers HTTPS les couperait. La page `/admin` peut quand même passer par HTTPS si tu y accèdes en `https://`.
 

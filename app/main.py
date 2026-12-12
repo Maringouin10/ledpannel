@@ -433,6 +433,14 @@ def importer_csv(text: str) -> list[str]:
         vals = {k: v for k, v in row.items() if k in CHAMPS and k not in ("idpanel", "seen") and v != ""}
         if not vals.get("vitesse") and row.get("speed"):
             vals["vitesse"] = row["speed"]
+        for k in ("onhour", "offhour"):  # « 7:00 » -> « 07:00 » (format du champ horaire du formulaire)
+            m = re.fullmatch(r"(\d{1,2})[:hH](\d{2})", vals.get(k, ""))
+            if m:
+                vals[k] = f"{int(m[1]):02d}:{m[2]}"
+        # Dans la table n8n, le style du cadre est dans « framemode » ; « framestate » n'y vaut que 1 (cadre actif)
+        if "framemode" in row:
+            mode = entier(row["framemode"], 0, 0, 10)
+            vals["framestate"] = str(mode or 1)
         store["panels"].setdefault(pid, {}).update(vals)
         lus.append(pid)
     return lus
